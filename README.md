@@ -45,7 +45,7 @@ The client subscribes then reconciles state by version, reconnects with capped b
 
 Each bid uses one database transaction/client: lock the auction, then affected wallets in user-ID order; validate the deadline, account, price, ownership, and available balance; reserve/release funds; record the bid; update the public state; commit; broadcast. The seller cannot bid on their own auction. The first bid must meet the starting price. Following bids currently require the auction's `min_increment_cents` (default 100 cents); coordinate that default with #9.
 
-A leading bid reserves funds. Being outbid releases the prior hold, while raising your own leading bid holds only the extra amount. Different auctions cannot spend the same available funds. Wallets default to zero; there is no public balance-edit or free-funding endpoint. A separate test-funding page now credits signed Stripe sandbox payments; withdrawals and the full transfer ledger remain #14/#24.
+A leading bid reserves funds. Being outbid releases the prior hold, while raising your own leading bid holds only the extra amount. Different auctions cannot spend the same available funds. Wallets default to zero; there is no public balance-edit or free-funding endpoint. A separate test-funding page now credits signed Stripe sandbox payments; simulated withdrawals remove only available funds and record an idempotent ledger entry. Fixed-price transfers and cancellation reversals remain #24.
 
 Bid throttling is in-process (one attempt per user per 500ms). Bid broadcasts use the existing single-backend setup. Deadline, cancellation, and settlement events are saved in Postgres and relayed to connected viewers. An expired auction rejects bids even if the worker is down. Ending queues a job; the worker's settlement phase consumes the winning hold and transfers the internal demo balance.
 
@@ -102,11 +102,11 @@ The verified owner chooses $1–$500. `POST /api/wallet/checkout` creates a pend
 
 Use Stripe's documented test card `4242 4242 4242 4242`, a future expiry, and any three-digit CVC in hosted test Checkout. Confirm credited status on the wallet page and in Stripe's sandbox. Failures/unpaid or cancelled sessions remain pending and give no balance credit. Expired Checkout sessions require a new request.
 
-Stripe account credentials are not in this repository. Automated tests use provider stubs and the Stripe SDK's real signature verifier. A real Stripe sandbox checkout and signed webhook delivery were verified in the opt-in isolated demo: a $10 payment credited the buyer once, and replaying its completion event did not credit twice. Production login is still awaiting Edric. Funding is disabled in the default isolated demo.
+Stripe account credentials are not in this repository. Automated tests use provider stubs and the Stripe SDK's real signature verifier. A real Stripe sandbox checkout and signed webhook delivery were verified in the opt-in isolated demo: a $10 payment credited the buyer once, and replaying its completion event did not credit twice. Production login/logout are now merged and use the same session as auctions and wallets. Email verification delivery for new accounts is still pending. Funding is disabled in the default isolated demo.
 
 ### Optional isolated Stripe checkout test
 
-To test real Stripe sandbox events before production login is available, run these in separate terminals:
+To test real Stripe sandbox events with isolated demo accounts, run these in separate terminals:
 
 ```bash
 npm run stripe:listen:demo
@@ -166,4 +166,12 @@ Tests run without Supabase using isolated PGlite databases, real migrations, HTT
 
 The auction/database work was additionally checked against shared Supabase using temporary verified test accounts, an auth adapter, real HTTP sessions, socket broadcasts, and competing Postgres transactions. The test fixtures were removed afterward. Browser checks used demo auth and covered creation, two competing bidders, refresh, logout, and mobile layout.
 
-Remaining integration work: email verification delivery, withdrawals, fixed-price wallet transfers, bid retraction (#10), and shared listing/photo integration. Login and logout are merged from main and use the same session user ID as auctions and wallets. Stripe sandbox funding and auction settlement have isolated browser and live Postgres checks.
+Remaining integration work: email verification delivery, fixed-price wallet transfers, bid retraction (#10), and shared listing/photo integration. Login and logout are merged from main and use the same session user ID as auctions and wallets. Stripe sandbox funding and auction settlement have isolated browser and live Postgres checks.
+
+### Simulated withdrawals and real login
+
+Apply migration 006 with npm run db:migrate. The wallet page requires a verified login and provides simulated withdrawals of $1-$500. These complete immediately inside one database transaction; they never create a Stripe payout or send money to a bank. Rejected requests make no balance change. Retrying the same request ID returns the original result. Available funds exclude active bid reservations, and wallet locking serializes withdrawals against bids and settlement. Recent withdrawals are visible only to their owner.
+
+The production-auth integration test uses the unchanged auth router, bcrypt, session cookies and Socket.IO against an isolated database. It checks creation, bidding, withdrawal, deadline settlement and logout disconnects. To use the real app, sign in with an existing verified account; new registrations still depend on the team's email-verification delivery work. No public verification bypass is added.
+
+November 30 verification: 159 tests passed and one existing purchase integration test was skipped. Live Supabase verification was blocked because the configured pooler reported tenant/user not found. Migration 006 still needs to be applied to the shared database after its connection is restored; no shared withdrawal test fixtures were created.

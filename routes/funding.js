@@ -2,6 +2,7 @@ const express = require("express");
 const Stripe = require("stripe");
 const { rateLimit } = require("express-rate-limit");
 const { createDeposit, creditDeposit } = require("../lib/wallet-funding");
+const { withdraw } = require("../lib/wallet-withdrawals");
 function createFunding({
   db,
   stripe,
@@ -68,6 +69,19 @@ function createFunding({
       }
     },
   );
+  router.get('/withdrawals', async (req, res) => {
+    if (!req.session?.userId) return res.status(401).json({error:'Log in to view withdrawals.'});
+    try {
+      const result = await db.query('SELECT id,amount_cents,currency,status,simulated,created_at FROM wallet_withdrawals WHERE user_id=$1 ORDER BY created_at DESC LIMIT 20', [req.session.userId]);
+      res.json({withdrawals:result.rows});
+    } catch { res.status(503).json({error:'Withdrawal history is unavailable.'}); }
+  });
+  router.post('/withdrawals', rateLimit({windowMs:60000,limit:10,standardHeaders:true,legacyHeaders:false,message:{error:'Too many withdrawal requests. Try again in a minute.'}}), async (req,res) => {
+    if (!req.session?.userId) return res.status(401).json({error:'Log in to withdraw demo funds.'});
+    if (req.get('X-Requested-With') !== 'DragonExchange') return res.status(403).json({error:'Use the wallet form.'});
+    try { res.json(await withdraw(db,req.session.userId,req.body)); }
+    catch(error) { res.status(error.status || (error.code === '23505' ? 409 : 503)).json({error:error.status ? error.message : 'Could not confirm withdrawal. Retry the same request.'}); }
+  });
   async function webhook(req, res) {
     if (!client || !webhookSecret)
       return res.status(503).json({ error: "Test funding is not configured." });

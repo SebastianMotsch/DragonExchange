@@ -4,6 +4,7 @@
  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
  <title>Wallet | DragonExchange</title>
  <link rel="stylesheet" href="../assets/css/style.css">
+ <script src="../assets/js/script.js" defer></script>
  <script src="../assets/js/wallet.js" defer></script>
 </head>
 <body>
@@ -23,7 +24,14 @@
   <h2>Recent deposits</h2><div id="deposits"></div>
   <h2>Auction purchases and sales</h2>
   <div id="auction-transfers" role="status">Loading auction history…</div>
-  <p>Withdrawals are not available yet.</p>
+  <form id="withdrawal-form">
+   <h2>Simulate a withdrawal</h2>
+   <p>This removes demo funds from your available balance. No money is sent to a bank or Stripe account.</p>
+   <label>Amount ($1-$500)<input name="amount" type="number" min="1" max="500" step="0.01" required></label>
+   <button type="submit">Withdraw demo funds</button>
+   <p id="withdrawal-message" role="status" aria-live="polite"></p>
+  </form>
+  <h2>Recent simulated withdrawals</h2><div id="withdrawals"></div>
  </main>
 </body>
 </html>

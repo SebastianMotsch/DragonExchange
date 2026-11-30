@@ -100,8 +100,10 @@ function createApp({
   app.get(
     [
       "/auctions/create.html",
+      "/account/wallet.html",
     ],
     async (req, res, next) => {
+      res.set("Cache-Control", "no-store");
       if (!req.session?.userId)
         return res.redirect(
           "/auth/login.html?next=" + encodeURIComponent(req.path),

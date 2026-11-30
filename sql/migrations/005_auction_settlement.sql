@@ -16,12 +16,16 @@ ALTER TABLE auction_settlement_jobs ADD COLUMN IF NOT EXISTS last_error TEXT;
 ALTER TABLE auction_settlement_jobs ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now();
 ALTER TABLE wallet_ledger ALTER COLUMN deposit_id DROP NOT NULL;
 ALTER TABLE wallet_ledger ADD COLUMN IF NOT EXISTS auction_id INTEGER REFERENCES auctions(id);
+DO $$ BEGIN
+IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='wallet_ledger' AND column_name='withdrawal_id') THEN
 ALTER TABLE wallet_ledger DROP CONSTRAINT IF EXISTS wallet_ledger_kind_check;
 ALTER TABLE wallet_ledger ADD CONSTRAINT wallet_ledger_kind_check CHECK(kind IN ('test_deposit','auction_debit','auction_credit'));
 ALTER TABLE wallet_ledger DROP CONSTRAINT IF EXISTS wallet_ledger_source_check;
 ALTER TABLE wallet_ledger ADD CONSTRAINT wallet_ledger_source_check CHECK(
  (kind='test_deposit' AND deposit_id IS NOT NULL AND auction_id IS NULL)
  OR (kind IN ('auction_debit','auction_credit') AND deposit_id IS NULL AND auction_id IS NOT NULL));
+END IF;
+END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS wallet_ledger_auction_once_idx ON wallet_ledger(auction_id,kind);
 ALTER TABLE auction_events DROP CONSTRAINT IF EXISTS auction_events_kind_check;
 ALTER TABLE auction_events ADD CONSTRAINT auction_events_kind_check CHECK(kind IN ('AUCTION_ENDED','AUCTION_CANCELLED','AUCTION_SETTLED'));
