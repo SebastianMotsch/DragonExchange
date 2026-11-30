@@ -28,6 +28,7 @@ async function start() {
     "003_auction_deadlines.sql",
     "004_wallet_funding.sql",
     "005_auction_settlement.sql",
+    "006_wallet_withdrawals.sql",
   ])
     await db.exec(
       fs.readFileSync(path.join(root, "sql/migrations", file), "utf8"),

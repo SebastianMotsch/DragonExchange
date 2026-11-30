@@ -14,6 +14,7 @@ const db = require("../db");
       "003_auction_deadlines.sql",
       "004_wallet_funding.sql",
       "005_auction_settlement.sql",
+      "006_wallet_withdrawals.sql",
     ]) {
       await client.query(
         fs.readFileSync(

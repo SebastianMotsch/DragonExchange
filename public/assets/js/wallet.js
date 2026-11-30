@@ -13,6 +13,10 @@ async function loadWallet() {
       fetch("/api/wallet/deposits"),
     ]);
     const data = await balance.json();
+    if (balance.status === 401) {
+      location.assign('/auth/login.html?next=' + encodeURIComponent('/account/wallet.html'));
+      return;
+    }
     if (!balance.ok) throw new Error(data.error);
     document.querySelector("#balance-total").textContent = walletMoney(
       data.wallet.balance_cents,
@@ -44,6 +48,19 @@ async function loadWallet() {
         target.append(row);
       }
     } else fundingMessage.textContent = "Deposit history is unavailable.";
+    const withdrawals = await fetch('/api/wallet/withdrawals', {cache:'no-store'});
+    const withdrawalTarget = document.querySelector('#withdrawals');
+    withdrawalTarget.replaceChildren();
+    if (!withdrawals.ok) withdrawalTarget.textContent = 'Withdrawal history is unavailable.';
+    else {
+      const data = await withdrawals.json();
+      if (!data.withdrawals.length) withdrawalTarget.textContent = 'No simulated withdrawals yet.';
+      for (const row of data.withdrawals) {
+        const entry = document.createElement('p');
+        entry.textContent = walletMoney(row.amount_cents) + ' - simulated ' + row.status + ' - ' + new Date(row.created_at).toLocaleString();
+        withdrawalTarget.append(entry);
+      }
+    }
     const transfers = document.querySelector("#auction-transfers");
     if (transfers) {
       const response = await fetch("/api/auction-history", {
@@ -126,4 +143,38 @@ document.querySelector("#refresh-wallet").addEventListener("click", loadWallet);
 if (new URLSearchParams(location.search).get("checkout") === "returned")
   fundingMessage.textContent =
     "Returned from checkout. Funds are credited only after payment confirmation. Refresh to check.";
+const withdrawalForm = document.querySelector('#withdrawal-form');
+const withdrawalMessage = document.querySelector('#withdrawal-message');
+let pendingWithdrawal = null;
+try { pendingWithdrawal = JSON.parse(sessionStorage.getItem('pendingWithdrawal')); } catch {}
+if (pendingWithdrawal) withdrawalForm.elements.amount.value = pendingWithdrawal.amount;
+withdrawalForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = withdrawalForm.querySelector('button');
+  if (button.disabled) return;
+  const amount = withdrawalForm.elements.amount.value;
+  if (pendingWithdrawal && pendingWithdrawal.amount !== amount) {
+    withdrawalMessage.textContent = 'Retry the previous amount first to confirm its result.';
+    return;
+  }
+  pendingWithdrawal ||= {amount, requestId:crypto.randomUUID()};
+  try { sessionStorage.setItem('pendingWithdrawal', JSON.stringify(pendingWithdrawal)); } catch {}
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/wallet/withdrawals', {
+      method:'POST', headers:{'Content-Type':'application/json','X-Requested-With':'DragonExchange'},
+      body:JSON.stringify(pendingWithdrawal),
+    });
+    const result = await response.json();
+    if (response.ok || response.status < 500) {
+      pendingWithdrawal = null;
+      try { sessionStorage.removeItem('pendingWithdrawal'); } catch {}
+    }
+    if (!response.ok) throw new Error(result.error);
+    withdrawalMessage.textContent = 'Simulated withdrawal completed. No money was sent to a bank.';
+    withdrawalForm.reset();
+    await loadWallet();
+  } catch(error) { withdrawalMessage.textContent = error.message || 'Unable to confirm withdrawal. Retry the same amount.'; }
+  finally { button.disabled = false; }
+});
 loadWallet();
