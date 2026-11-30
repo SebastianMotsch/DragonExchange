@@ -10,6 +10,7 @@ const db = require("../db");
     for (const filename of [
       "001_auctions.sql",
       "002_live_bidding.sql",
+      "003_listing_photos.sql",
       "003_auction_deadlines.sql",
       "004_wallet_funding.sql",
       "005_auction_settlement.sql",
