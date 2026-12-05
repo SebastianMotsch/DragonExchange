@@ -10,8 +10,8 @@ async function loadRecentListings() {
     for (const listing of listings) {
       const card = document.createElement('article');
       card.className = 'listing-card';
-      
-            let image;
+
+      let image;
       if (listing.photo_url) {
         // The cover photo; the title right below already describes it.
         image = document.createElement('img');
