@@ -3,13 +3,14 @@ function createVerificationEmailSender({ sendEmail, appOrigin = process.env.APP_
   let origin;
   try {
     origin = new URL(appOrigin);
-    const localHttp = origin.protocol === "http:" &&
-      ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
-    if (origin.origin !== appOrigin || (!localHttp && origin.protocol !== "https:")) {
+    if (origin.origin !== appOrigin || !["http:", "https:"].includes(origin.protocol)) {
+      throw new Error();
+    }
+    if (process.env.NODE_ENV === "production" && origin.protocol !== "https:") {
       throw new Error();
     }
   } catch {
-    throw new Error("Set APP_ORIGIN to the HTTPS public origin, or an HTTP localhost origin for development.");
+    throw new Error("Set APP_ORIGIN to an HTTP or HTTPS origin. Use HTTPS in production.");
   }
 
   return async function sendVerificationEmail(email, token) {
