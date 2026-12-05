@@ -9,7 +9,7 @@ test('listing details validate IDs, filter available regular listings and handle
   let rows = [{ id: 8, title: 'Book', price_cents: 2500, seller_id: 7 }];
   let failed = false;
   vm.runInNewContext(fs.readFileSync('routes/listings.js', 'utf8'), {
-    require: name => name === 'express'
+    require: name => name === '../middleware/require-verified' ? require(name) : name === 'express'
       ? { Router: () => ({ get(path, fn) { if (path === '/:id') handler = fn; }, post() {}, delete() {} }) }
       : { query: async (sql, values) => { calls.push({ sql, values }); if (failed) throw { code: 'TEST' }; return { rows }; } },
     module: {}, console: { error() {} },

@@ -5,6 +5,8 @@ const { createHash } = require("node:crypto");
 
 process.env.DATABASE_URL = "";
 process.env.SESSION_SECRET = "";
+process.env.RESEND_API_KEY = "";
+process.env.RESEND_FROM = "";
 
 const app = require("../server");
 const db = require("../db");

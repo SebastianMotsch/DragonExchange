@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Verify email | DragonExchange</title>
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/verify-email.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header>
+    <a class="brand" href="../index.html">DragonExchange</a>
+    <nav aria-label="Main navigation">
+      <a href="../index.html">Home</a>
+      <a href="login.html">Login</a>
+      <a href="register.html">Register</a>
+    </nav>
+  </header>
+  <main id="main">
+    <h1>Verify your Drexel email</h1>
+    <p>Open the link in your verification email, then confirm below. Links expire after 30 minutes.</p>
+    <form id="verify-form" hidden>
+      <button id="verify-submit" type="submit">Verify my email</button>
+    </form>
+    <p id="verify-status" class="status" role="status"></p>
+    <p>Once verified, <a href="login.html">log in</a> to use the marketplace.</p>
+    <h2>Request a new link</h2>
+    <p>A new email replaces your previous verification link.</p>
+    <form id="resend-form" action="/auth/resend-verification" method="post">
+      <label for="resend-email">Drexel email
+        <input id="resend-email" type="email" name="email" autocomplete="email" placeholder="abc123@drexel.edu" pattern="[A-Za-z0-9]+@drexel\.edu" required>
+      </label>
+      <button id="resend-submit" type="submit">Send verification email</button>
+      <p id="resend-status" class="status" role="status"></p>
+    </form>
+    <noscript>Enable JavaScript to verify your email or request a new link.</noscript>
+  </main>
+</body>
+</html>

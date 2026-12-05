@@ -44,7 +44,7 @@ test("email verification works with PostgreSQL temporary tables", {
     const usersColumnsSql = "SELECT attname FROM pg_attribute WHERE attrelid = 'users'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum";
     const originalColumns = await client.query(usersColumnsSql);
     // Both tables must be temporary, including the foreign key's target.
-    const upgrade = readFileSync(path.join(__dirname, "../sql/upgrade-email-verification.sql"), "utf8")
+    const upgrade = readFileSync(path.join(__dirname, "../sql/migrations/007_email_verifications.sql"), "utf8")
       .replaceAll("CREATE TABLE IF NOT EXISTS", "CREATE TEMP TABLE IF NOT EXISTS");
     await client.query(upgrade);
     await client.query(upgrade); // The upgrade must also be safe to repeat.
