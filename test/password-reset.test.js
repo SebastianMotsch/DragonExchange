@@ -8,11 +8,12 @@ const PgSession = require("connect-pg-simple")(session);
 const bcrypt = require("bcrypt");
 const { PGlite } = require("@electric-sql/pglite");
 const poolFor = require("../scripts/pglite-pool");
+const productionDb = require("../db");
 const { createApp } = require("../app");
 const createRouter = require("../routes/password-reset");
 const { createResetToken, hashResetToken, isResetTokenValid } = require("../services/password-reset");
 
-// All database, login and email fixtures are local to this test process.
+// Production auth uses the isolated database; email delivery stays mocked.
 process.env.APP_ORIGIN = "https://exchange.test";
 let pg, db, server, baseUrl, app, oldHash;
 let deliveries, failDelivery, waitForDelivery;
@@ -27,6 +28,7 @@ before(async function () {
   await pg.exec(migration);
   await pg.exec(migration);
   db = poolFor(pg);
+  productionDb.query = (...args) => db.query(...args);
   oldHash = await bcrypt.hash(oldPassword, 4);
 });
 
@@ -42,22 +44,8 @@ beforeEach(async function () {
   failDelivery = false;
   waitForDelivery = null;
 
-  // Test-only login exercises bcrypt and the same req.session.userId contract.
-  const testAuth = express.Router();
-  testAuth.post("/test-login", async function (req, res) {
-    const result = await db.query("SELECT id, password_hash FROM users WHERE email = $1", [req.body.email]);
-    if (!result.rows[0] || !await bcrypt.compare(req.body.password, result.rows[0].password_hash)) {
-      return res.status(401).json({ error: "Invalid login." });
-    }
-    req.session.userId = result.rows[0].id;
-    res.json({ message: "Logged in." });
-  });
-  testAuth.get("/test-session", function (req, res) {
-    res.status(req.session.userId ? 200 : 401).json({ userId: req.session.userId || null });
-  });
   app = createApp({
     db: db,
-    authRouter: testAuth,
     sessionStore: new PgSession({ pool: db, pruneSessionInterval: false }),
     sessionSecret: "password-recovery-test-only",
     configured: function () { return true; },
@@ -79,6 +67,7 @@ afterEach(async function () {
 });
 after(async function () {
   if (pg) await pg.close();
+  await productionDb.end();
 });
 
 async function post(route, body, cookie) {
@@ -98,8 +87,8 @@ async function reset(token, password = newPassword, cookie) {
   return post("reset-password", { token: token, password: password, confirmPassword: password }, cookie);
 }
 async function login(email = "student@drexel.edu", password = oldPassword) {
-  const response = await post("test-login", { email: email, password: password });
-  assert.equal(response.status, 200);
+  const response = await post("login", { email: email, password: password });
+  assert.equal(response.status, 204);
   return response.headers.get("set-cookie").split(";")[0];
 }
 async function currentPasswordHash() {
@@ -218,7 +207,7 @@ test("valid reset hashes with cost 12, rejects the old password, and cannot be r
   assert.equal(bcrypt.getRounds(stored), 12);
   assert.equal(await bcrypt.compare(newPassword, stored), true);
   assert.equal(await bcrypt.compare(oldPassword, stored), false);
-  assert.equal((await post("test-login", { email: "student@drexel.edu", password: oldPassword })).status, 401);
+  assert.equal((await post("login", { email: "student@drexel.edu", password: oldPassword })).status, 401);
   await login("student@drexel.edu", newPassword);
   assert.equal((await reset(token)).status, 400);
   assert.equal((await post("check-reset-token", { token: token })).status, 400);
@@ -264,9 +253,9 @@ test("reset revokes all target sessions, clears its browser cookie and disconnec
   assert.match(response.headers.get("set-cookie"), /connect\.sid=;/);
   assert.deepEqual(disconnected.sort(), beforeReset.rows.map(function (row) { return "session:" + row.sid; }).sort());
   for (const cookie of [firstCookie, secondCookie]) {
-    assert.equal((await fetch(baseUrl + "/auth/test-session", { headers: { Cookie: cookie } })).status, 401);
+    assert.equal((await fetch(baseUrl + "/auth/me", { headers: { Cookie: cookie } })).status, 401);
   }
-  assert.equal((await fetch(baseUrl + "/auth/test-session", { headers: { Cookie: otherCookie } })).status, 200);
+  assert.equal((await fetch(baseUrl + "/auth/me", { headers: { Cookie: otherCookie } })).status, 200);
   assert.equal((await db.query(`SELECT * FROM "session" WHERE sess->>'userId' = '1'`)).rows.length, 0);
 });
 
