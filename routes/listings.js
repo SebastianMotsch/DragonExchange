@@ -1,5 +1,6 @@
 const express = require('express');
 const db = require('../db');
+const requireVerified = require('../middleware/require-verified');
 const { validatePhotos } = require('../lib/photos');
 const { readPhotos, savePhotos, removePhotos } = require('../lib/photo-upload');
 const router = express.Router();
@@ -119,9 +120,8 @@ router.delete('/:id', async (req, res) => {
 });
 
 // The form sends multipart data: text fields plus up to 5 files in "photos".
-router.post('/', readPhotos, async (req, res) => {
-  // Temporarily allow guest listings while login is being implemented.
-  const sellerId = req.session?.userId ?? null;
+router.post('/', requireVerified(db), readPhotos, async (req, res) => {
+  const sellerId = req.session.userId;
 
   const { title, description, category, price } = req.body || {};
   if (

@@ -4,6 +4,7 @@ const { rateLimit } = require("express-rate-limit");
 const db = require("../db");
 const registrationLimiter = require("../middleware/registration-limiter");
 const { getEmailError, getPasswordError } = require("../lib/auth-validation");
+const verification = require("../services/verification");
 const router = express.Router();
 const saltRounds = 12;
 const maxPasswordBytes = 72;
@@ -47,6 +48,10 @@ router.post("/register", registrationLimiter, async function (req, res) {
     return res.status(422).json(passwordError);
   }
 
+  if (!req.app.locals.sendVerificationEmail) {
+    return res.status(503).json({ error: "Email verification is temporarily unavailable. Please try again." });
+  }
+
   // Check capacity before starting expensive password hashing.
   if (activeRegistrations >= maxActiveRegistrations) {
     res.set("Retry-After", "1");
@@ -75,9 +80,17 @@ router.post("/register", registrationLimiter, async function (req, res) {
       });
     }
 
-    // TODO: Trigger the email verification flow from issue #17.
+    try {
+      const token = await verification.createVerificationToken(result.rows[0].id);
+      if (!token) throw new Error();
+      await req.app.locals.sendVerificationEmail(email, token);
+    } catch {
+      return res.status(201).json({
+        message: "Your account was created, but the verification email could not be sent. Request a new email on the verification page."
+      });
+    }
     return res.status(201).json({
-      message: "Your account was created and requires email verification before using marketplace features."
+      message: "Your account was created. Check your Drexel email for a verification link that expires in 30 minutes."
     });
   } catch {
     return res.status(500).json({
@@ -195,6 +208,71 @@ router.post("/logout", async function (req, res) {
   return res.sendStatus(204);
 });
 
-// TODO: POST /verify    - check code, set verified = true
+const resendLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  keyGenerator: req => req.verificationEmail,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many verification emails requested. Try again in 15 minutes." }
+});
 
+router.post("/resend-verification", (req, res, next) => {
+  const email = req.body?.email;
+  if (typeof email !== "string" || getEmailError(email.trim().toLowerCase())) {
+    return res.status(400).json({ error: "Enter a valid Drexel University email address." });
+  }
+  req.verificationEmail = email.trim().toLowerCase();
+  next();
+}, resendLimiter, async function (req, res) {
+  res.set("Cache-Control", "no-store");
+  if (!req.app.locals.sendVerificationEmail) {
+    return res.status(503).json({ error: "Email verification is temporarily unavailable. Please try again." });
+  }
+  let token;
+  try {
+    const { rows: [user] } = await db.query(
+      "SELECT id FROM users WHERE email = $1 AND verified = false",
+      [req.verificationEmail]
+    );
+    if (user) token = await verification.createVerificationToken(user.id);
+  } catch {
+    return res.status(503).json({ error: "Email verification is temporarily unavailable. Please try again." });
+  }
+  res.status(202).json({ message: "If this account needs verification, a new link will be sent to its Drexel email. Check your inbox and spam folder." });
+  if (token) {
+    try {
+      await req.app.locals.sendVerificationEmail(req.verificationEmail, token);
+    } catch {
+      console.error("Verification email delivery failed.");
+    }
+  }
+});
+
+router.post("/verify", async function (req, res) {
+  res.set("Cache-Control", "no-store");
+  const invalidTokenMessage = "The verification token is invalid or expired. Request a new verification email.";
+  const token = req.body?.token;
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+    return res.status(400).json({ error: invalidTokenMessage });
+  }
+
+  try {
+    const verified = await verification.verifyEmailToken(token);
+
+    if (!verified) {
+      return res.status(400).json({
+        error: invalidTokenMessage
+      });
+    }
+
+    return res.status(200).json({
+      message: "Your Drexel email has been verified."
+    });
+  } catch {
+    return res.status(500).json({
+      error: "Email verification is temporarily unavailable. Please try again."
+    });
+  }
+});
 module.exports = router;

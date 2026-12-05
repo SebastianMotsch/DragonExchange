@@ -12,6 +12,7 @@
     "demo:auctions": "node scripts/demo-auctions.js",
     "db:migrate": "node scripts/migrate.js",
     "setup:purchases": "node scripts/setup-purchases.js",
+    "test:db": "node test/email-verification.integration.test.js --database",
     "worker:auctions": "node workers/auction-deadlines.js",
     "stripe:listen": "node scripts/stripe-listen.js",
     "stripe:listen:demo": "node scripts/stripe-listen.js --demo",

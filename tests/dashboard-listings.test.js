@@ -153,7 +153,7 @@ test('deletion validates IDs and atomically restricts deletion to the logged-in 
   let result = { rowCount: 1 };
   let failure;
   vm.runInNewContext(fs.readFileSync('routes/listings.js', 'utf8'), {
-    require: name => name === 'express'
+    require: name => name === '../middleware/require-verified' ? require(name) : name === 'express'
       ? { Router: () => ({ get() {}, post() {}, delete(path, fn) { handler = fn; } }) }
       : { query: async (sql, values) => { calls.push({ sql, values }); if (failure) throw failure; return result; } },
     module: {}, console: { error() {} },
