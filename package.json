@@ -11,7 +11,11 @@
     "demo:auctions": "node scripts/demo-auctions.js",
     "db:migrate": "node scripts/migrate.js",
     "setup:purchases": "node scripts/setup-purchases.js",
-    "test:db": "node test/email-verification.integration.test.js --database"
+    "test:db": "node test/email-verification.integration.test.js --database",
+    "worker:auctions": "node workers/auction-deadlines.js",
+    "stripe:listen": "node scripts/stripe-listen.js",
+    "stripe:listen:demo": "node scripts/stripe-listen.js --demo",
+    "demo:funding": "node scripts/demo-auctions.js --funding"
   },
   "dependencies": {
     "bcrypt": "^5.1.1",
@@ -20,8 +24,10 @@
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.4",
     "express-session": "^1.19.0",
+    "multer": "^2.5.0",
     "pg": "^8.23.1",
-    "socket.io": "^4.8.4"
+    "socket.io": "^4.8.4",
+    "stripe": "^23.2.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.14",

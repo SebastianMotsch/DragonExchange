@@ -9,9 +9,67 @@ function startLiveAuction(id, initial) {
   let state = initial,
     ready = false,
     pending = null;
+  const cancelButton = document.querySelector("#cancel-auction");
+  async function refreshManagement() {
+    if (!cancelButton) return;
+    try {
+      const r = await fetch("/api/auctions/" + id + "/manage");
+      cancelButton.hidden = !r.ok || !(await r.json()).canCancel;
+    } catch {
+      cancelButton.hidden = true;
+    }
+  }
+  if (cancelButton)
+    cancelButton.addEventListener("click", async () => {
+      if (
+        !confirm(
+          "Cancel this auction? It will be removed from the marketplace.",
+        )
+      )
+        return;
+      cancelButton.disabled = true;
+      try {
+        const r = await fetch("/api/auctions/" + id + "/cancel", {
+          method: "POST",
+          headers: { "X-Requested-With": "DragonExchange" },
+        });
+        const result = await r.json();
+        if (!r.ok) throw new Error(result.error);
+        feedback.textContent = "Auction cancelled.";
+        cancelButton.hidden = true;
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        cancelButton.disabled = false;
+      }
+    });
+  refreshManagement();
+  let checkingSettlement = false;
+  async function refreshSettlement() {
+    if (
+      checkingSettlement ||
+      state.status === "active" ||
+      state.status === "cancelled"
+    )
+      return;
+    checkingSettlement = true;
+    try {
+      const response = await fetch("/api/auctions/" + id + "/settlement", {
+        cache: "no-store",
+      });
+      if (response.ok) {
+        const { settlement } = await response.json();
+        apply({ ...state, settlement });
+      }
+    } catch {
+    } finally {
+      checkingSettlement = false;
+    }
+  }
+  refreshSettlement();
   function apply(next) {
     if (Number(next.id) !== Number(id) || next.version < state.version) return;
-    state = next;
+    state = { ...next, settlement: next.settlement || state.settlement };
     const target = document.querySelector("#auction-detail");
     target.replaceChildren();
     renderAuction(target, state, true);
@@ -21,6 +79,19 @@ function startLiveAuction(id, initial) {
         : state.current_bid_cents + state.min_increment_cents) / 100
     ).toFixed(2);
     button.disabled = !ready || state.status !== "active";
+    if (state.status !== "active") {
+      status.textContent =
+        state.status === "cancelled"
+          ? "This auction was cancelled."
+          : state.settlement?.outcome === "no_bids"
+            ? "Auction ended with no bids. No payment was made."
+            : state.status === "settled"
+              ? "Auction settled. Bidding is closed."
+              : state.settlement?.retrying
+              ? "Settlement is pending retry. No transfer was completed."
+                : "Auction ended. Bidding is closed; settlement is pending.";
+      if (cancelButton) cancelButton.hidden = true;
+    }
   }
   async function balance() {
     try {
@@ -44,10 +115,25 @@ function startLiveAuction(id, initial) {
   socket.on("BID_ACCEPTED", (next) => {
     apply(next);
     balance();
+    refreshManagement();
+  });
+  socket.on("AUCTION_ENDED", (next) => {
+    apply(next);
+    balance();
+    refreshSettlement();
+  });
+  socket.on("AUCTION_SETTLED", (next) => {
+    apply(next);
+    balance();
+  });
+  socket.on("AUCTION_CANCELLED", (next) => {
+    apply(next);
+    balance();
   });
   socket.on("AUCTION_STATE", (next) => {
     apply(next);
     balance();
+    refreshSettlement();
   });
   socket.on("connect", () => {
     ready = false;
@@ -66,7 +152,9 @@ function startLiveAuction(id, initial) {
         document.querySelector("#bid-login").hidden = true;
         apply(result.state);
         balance();
-        status.textContent = "Live updates connected.";
+        refreshSettlement();
+        if (state.status === "active")
+          status.textContent = "Live updates connected.";
       });
   });
   socket.on("disconnect", () => {

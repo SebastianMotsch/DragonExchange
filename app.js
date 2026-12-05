@@ -2,6 +2,7 @@ const express = require("express");
 const path = require("node:path");
 const session = require("express-session");
 const PgSession = require("connect-pg-simple")(session);
+const { UPLOAD_DIR } = require("./lib/photo-upload");
 function createApp({
   db,
   sessionStore,
@@ -9,9 +10,12 @@ function createApp({
   configured = () => Boolean(process.env.DATABASE_URL),
   authRouter,
   beforeStatic,
+  fundingOptions,
 }) {
   const app = express();
   if (process.env.NODE_ENV === "production") app.set("trust proxy", 1);
+  const funding=require("./routes/funding").createFunding({db,...fundingOptions});
+  app.post("/api/wallet/webhook",express.raw({type:"application/json",limit:"256kb"}),funding.webhook);
   app.use(express.json({ limit: "32kb" }));
   app.use((error, req, res, next) => {
     if (error.type === "entity.parse.failed")
@@ -51,6 +55,8 @@ function createApp({
   app.use("/auth", authRouter || require("./routes/auth"));
   app.use("/api/auctions", require("./routes/auctions")(db, configured));
   app.use("/api/account", require("./routes/account")(db));
+  app.use("/api/auction-history",require("./routes/auction-history")(db));
+  app.use("/api/wallet",funding.router);
   app.get("/api/wallet", async (req, res) => {
     res.set("Cache-Control", "no-store");
     if (!req.session?.userId)
@@ -87,11 +93,18 @@ function createApp({
     }
   });
   const publicDirectory = path.join(__dirname, "public");
+  app.get("/auth/login.html", (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    if (req.session?.userId) return res.redirect("/account/dashboard.html");
+    next();
+  });
   app.get(
     [
       "/auctions/create.html",
+      "/account/wallet.html",
     ],
     async (req, res, next) => {
+      res.set("Cache-Control", "no-store");
       if (!req.session?.userId)
         return res.redirect(
           "/auth/login.html?next=" + encodeURIComponent(req.path),
@@ -110,6 +123,14 @@ function createApp({
   );
   if (beforeStatic) beforeStatic(app);
   app.use(express.static(publicDirectory));
+    // Static folder for listing photos saved by lib/photo-upload.js.
+  app.use(
+    "/uploads",
+    express.static(UPLOAD_DIR, {
+      index: false,
+      setHeaders: (res) => res.set("X-Content-Type-Options", "nosniff"),
+    }),
+  );
   // Mounted after static so /listings/*.html pages aren't caught by /listings/:id
   app.use("/listings", require("./routes/listings"));
   app.use("/purchases", require("./routes/purchases")({ db }));
