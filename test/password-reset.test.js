@@ -259,6 +259,51 @@ test("reset revokes all target sessions, clears its browser cookie and disconnec
   assert.equal((await db.query(`SELECT * FROM "session" WHERE sess->>'userId' = '1'`)).rows.length, 0);
 });
 
+test("a login that checked the old password cannot survive a concurrent reset", async function (t) {
+  const token = await requestToken();
+  const comparePassword = bcrypt.compare;
+  let resumeLogin, passwordChecked;
+  const paused = new Promise(resolve => { resumeLogin = resolve; });
+  const checked = new Promise(resolve => { passwordChecked = resolve; });
+  t.mock.method(bcrypt, "compare", async function (password, hash) {
+    const matches = await comparePassword(password, hash);
+    if (password === oldPassword && hash === oldHash) {
+      passwordChecked();
+      await paused;
+    }
+    return matches;
+  });
+
+  const pendingLogin = post("login", { email: "student@drexel.edu", password: oldPassword });
+  try {
+    await checked;
+    assert.equal((await reset(token)).status, 200);
+  } finally {
+    resumeLogin();
+  }
+
+  const response = await pendingLogin;
+  assert.equal(response.status, 401);
+  assert.match(response.headers.get("set-cookie"), /connect\.sid=;/);
+  assert.equal((await db.query(`SELECT * FROM "session" WHERE sess->>'userId' = '1'`)).rows.length, 0);
+  const cookie = await login("student@drexel.edu", newPassword);
+  assert.equal((await fetch(baseUrl + "/auth/me", { headers: { Cookie: cookie } })).status, 200);
+});
+
+test("a failed final login check discards the new session", async function (t) {
+  const query = productionDb.query;
+  let reads = 0;
+  t.mock.method(productionDb, "query", async function (sql, values) {
+    reads++;
+    if (reads === 2) throw new Error("Test login recheck failure");
+    return query(sql, values);
+  });
+  const response = await post("login", { email: "student@drexel.edu", password: oldPassword });
+  assert.equal(response.status, 503);
+  assert.match(response.headers.get("set-cookie"), /connect\.sid=;/);
+  assert.equal((await db.query(`SELECT * FROM "session" WHERE sess->>'userId' = '1'`)).rows.length, 0);
+});
+
 test("simultaneous submissions can consume the token only once", async function () {
   const token = await requestToken();
   const responses = await Promise.all([reset(token), reset(token)]);

@@ -97,6 +97,15 @@ const loginLimiter = rateLimit({
   message: { error: "Too many login attempts. Try again in 15 minutes." }
 });
 
+async function discardLoginSession(req, res) {
+  const session = req.session;
+  req.session = null;
+  res.clearCookie("connect.sid");
+  if (session) {
+    await new Promise(resolve => session.destroy(resolve));
+  }
+}
+
 router.post("/login", loginLimiter, async function (req, res) {
   if (!req.session) {
     return res.status(503).json({ error: "Login is temporarily unavailable." });
@@ -109,6 +118,7 @@ router.post("/login", loginLimiter, async function (req, res) {
     return res.status(400).json({ error: "Enter your Drexel email and password." });
   }
 
+  let sessionCreated = false;
   try {
     const { rows: [user] } = await db.query(
       "SELECT id, password_hash, verified FROM users WHERE email = $1",
@@ -124,12 +134,22 @@ router.post("/login", loginLimiter, async function (req, res) {
     await new Promise((resolve, reject) => {
       req.session.regenerate(error => error ? reject(error) : resolve());
     });
+    sessionCreated = true;
     req.session.userId = user.id;
     await new Promise((resolve, reject) => {
       req.session.save(error => error ? reject(error) : resolve());
     });
+    const { rows: [currentUser] } = await db.query(
+      "SELECT password_hash, verified FROM users WHERE id = $1 FOR SHARE",
+      [user.id]
+    );
+    if (!currentUser || currentUser.password_hash !== user.password_hash || !currentUser.verified) {
+      await discardLoginSession(req, res);
+      return res.status(401).json({ error: "Invalid email or password." });
+    }
     return res.sendStatus(204);
   } catch {
+    if (sessionCreated) await discardLoginSession(req, res);
     return res.status(503).json({ error: "Login is temporarily unavailable." });
   }
 });
