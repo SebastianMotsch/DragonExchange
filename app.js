@@ -8,6 +8,7 @@ function createApp({
   sessionSecret = process.env.SESSION_SECRET,
   configured = () => Boolean(process.env.DATABASE_URL),
   authRouter,
+  sendPasswordResetEmail,
   beforeStatic,
 }) {
   const app = express();
@@ -49,6 +50,7 @@ function createApp({
     app.use(middleware);
   }
   app.use("/auth", authRouter || require("./routes/auth"));
+  app.use("/auth", require("./routes/password-reset")(db, sendPasswordResetEmail));
   app.use("/api/auctions", require("./routes/auctions")(db, configured));
   app.use("/api/account", require("./routes/account")(db));
   app.get("/api/wallet", async (req, res) => {
@@ -87,6 +89,11 @@ function createApp({
     }
   });
   const publicDirectory = path.join(__dirname, "public");
+  app.get("/auth/reset-password.html", (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    res.set("Referrer-Policy", "no-referrer");
+    next();
+  });
   app.get(
     [
       "/auctions/create.html",
