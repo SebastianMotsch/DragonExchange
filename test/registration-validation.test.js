@@ -6,10 +6,13 @@ const bcrypt = require("bcrypt");
 // Keep these HTTP tests independent of local database credentials.
 process.env.DATABASE_URL = "";
 process.env.SESSION_SECRET = "";
+process.env.RESEND_API_KEY = "";
+process.env.RESEND_FROM = "";
 
 const app = require("../server");
 const db = require("../db");
 const registrationLimiter = require("../middleware/registration-limiter");
+const verification = require("../services/verification");
 let server;
 let baseUrl;
 let databaseQueries = 0;
@@ -25,7 +28,9 @@ before(async function () {
   baseUrl = "http://127.0.0.1:" + server.address().port;
 });
 
-beforeEach(async function () {
+beforeEach(async function (t) {
+  app.locals.sendVerificationEmail = async () => {};
+  t.mock.method(verification, "createVerificationToken", async () => "a".repeat(64));
   // Give each test its own allowance without disabling production protection.
   for (const email of ["student@drexel.edu", "abc123@drexel.edu", "12345@drexel.edu", "secondstudent@drexel.edu"]) {
     await registrationLimiter.resetKey(email);
@@ -148,7 +153,7 @@ for (const email of ["student@drexel.edu", "abc123@drexel.edu", " ABC123@DREXEL.
     const result = await register(body);
     assert.equal(result.status, 201);
     assert.deepEqual(result.body, {
-      message: "Your account was created and requires email verification before using marketplace features."
+      message: "Your account was created. Check your Drexel email for a verification link that expires in 30 minutes."
     });
     assert.equal(insertAccount.mock.callCount(), 1);
     const [sql, values] = insertAccount.mock.calls[0].arguments;

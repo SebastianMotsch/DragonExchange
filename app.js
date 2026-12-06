@@ -10,10 +10,12 @@ function createApp({
   configured = () => Boolean(process.env.DATABASE_URL),
   authRouter,
   sendPasswordResetEmail,
+  sendVerificationEmail,
   beforeStatic,
   fundingOptions,
 }) {
   const app = express();
+  app.locals.sendVerificationEmail = sendVerificationEmail;
   if (process.env.NODE_ENV === "production") app.set("trust proxy", 1);
   const funding=require("./routes/funding").createFunding({db,...fundingOptions});
   app.post("/api/wallet/webhook",express.raw({type:"application/json",limit:"256kb"}),funding.webhook);
@@ -95,6 +97,10 @@ function createApp({
     }
   });
   const publicDirectory = path.join(__dirname, "public");
+  app.get("/auth/verify.html", (req, res, next) => {
+    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+    next();
+  });
   app.get("/auth/login.html", (req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (req.session?.userId) return res.redirect("/account/dashboard.html");
@@ -108,6 +114,7 @@ function createApp({
   app.get(
     [
       "/auctions/create.html",
+      "/listings/create.html",
       "/account/wallet.html",
     ],
     async (req, res, next) => {

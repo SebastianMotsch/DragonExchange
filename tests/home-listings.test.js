@@ -9,7 +9,7 @@ test('recent listings are public, limited and sorted newest first, with safe dat
   let rows = [{ id: 8, title: 'Book', price_cents: 1200 }];
   let fail = false;
   vm.runInNewContext(fs.readFileSync('routes/listings.js', 'utf8'), {
-    require: name => name === 'express'
+    require: name => name === '../middleware/require-verified' ? require(name) : name === 'express'
       ? { Router: () => ({ get(path, fn) { if (path === '/') handler = fn; }, post() {}, delete() {} }) }
       : { query: async sql => { query = sql; if (fail) throw { code: 'TEST', message: 'private detail' }; return { rows }; } },
     module: {}, console: { error() {} },
