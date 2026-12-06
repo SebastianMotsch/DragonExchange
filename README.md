@@ -15,16 +15,24 @@ Before migrating, copy `.env.example` to the Git-ignored `.env` and set:
 - `DATABASE_URL`: Supabase Dashboard > Connect. Direct works with IPv6; session pooler also works from IPv4 networks. Replace the password placeholder and percent-encode reserved characters.
 - `SESSION_SECRET`: a long random value. Generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
 - `PORT`: defaults to 3000.
-- `APP_ORIGIN` (optional): the exact public origin, such as `https://example.com`, when deploying behind a proxy.
+- `APP_ORIGIN`: the exact website origin, such as `http://localhost:3000` locally or `https://example.com` when deployed. Required for email links; omit paths and trailing slashes.
 - `NODE_ENV=production` on an HTTPS deployment enables Secure session cookies. The app trusts one proxy hop in production; match this to the hosting topology.
 
 Apply `sql/schema.sql` once for a new project before `npm run db:migrate`. Migrations create the auction, bid, and wallet structures without clearing existing data. They expect the existing integer `users.id` and boolean `users.verified`.
 
 Open http://localhost:3000. `/health` checks the app; `/health/db` queries the configured database. Credentials remain on the server; no Supabase service key is needed in the browser.
 
+## Resend setup
+
+Use Resend's [Free plan](https://resend.com/pricing) for verification and password-reset emails. Set `RESEND_API_KEY` and `RESEND_FROM="DragonExchange <onboarding@resend.dev>"` in `.env`, then restart the server.
+
+Run `npm run email:test` for a simulated email test.
+
+This setup is for development. A verified sending domain and a real Drexel inbox test are still pending for issue #17.
+
 ## Accounts and auction creation
 
-Verified Drexel accounts can log in at `/auth/login.html` and sign out from the navigation. Email verification for new accounts is still pending.
+Verified Drexel accounts can log in at `/auth/login.html` and sign out from the navigation. New accounts must verify their email first.
 
 A verified seller opens Sell > Auction, supplies title, description, category, starting price, and a future deadline, and submits. The backend derives the seller from `req.session.userId` and rechecks verification. The saved auction opens on its detail page and is returned by the auction listing API. The current homepage's regular-listing feed is managed separately.
 
