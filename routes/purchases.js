@@ -85,6 +85,41 @@ module.exports = function createPurchasesRouter({ db }) {
         await client.query('ROLLBACK'); transaction = false;
         return res.status(409).json({ error: 'The listing price has changed or is unavailable. Refresh the page and review it before purchasing.' });
       }
+      // Match auction operations by locking wallets in user-ID order, including when users buy from each other.
+      await client.query(
+        `INSERT INTO wallets (user_id)
+         SELECT id FROM users WHERE id IN ($1, $2) ORDER BY id
+         ON CONFLICT (user_id) DO NOTHING`,
+        [buyerId, listing.seller_id]
+      );
+      await client.query(
+        'SELECT user_id FROM wallets WHERE user_id IN ($1, $2) ORDER BY user_id FOR UPDATE',
+        [buyerId, listing.seller_id]
+      );
+      const debit = await client.query(
+        `UPDATE wallets
+         SET balance_cents = balance_cents - $2
+         WHERE user_id = $1 AND balance_cents - reserved_cents >= $2
+         RETURNING balance_cents - reserved_cents AS available_cents`,
+        [buyerId, listing.price_cents]
+      );
+      if (!debit.rows[0]) {
+        await client.query('ROLLBACK'); transaction = false;
+        return res.status(409).json({
+          code: 'INSUFFICIENT_FUNDS',
+          error: 'Insufficient available wallet funds. Add funds to complete this purchase.',
+        });
+      }
+      const credit = await client.query(
+        `UPDATE wallets
+         SET balance_cents = balance_cents + $2
+         WHERE user_id = $1 AND $2 <= 2147483647 - balance_cents`,
+        [listing.seller_id, listing.price_cents]
+      );
+      if (credit.rowCount !== 1) {
+        await client.query('ROLLBACK'); transaction = false;
+        return res.status(409).json({ error: 'The seller’s wallet cannot accept this payment right now.' });
+      }
       const purchase = await client.query(
         `INSERT INTO purchases (listing_id, buyer_id, seller_id, winning_bid_id, amount_cents)
          VALUES ($1, $2, $3, NULL, $4)
@@ -94,7 +129,7 @@ module.exports = function createPurchasesRouter({ db }) {
       await client.query("UPDATE listings SET status = 'sold' WHERE id = $1", [String(listingId)]);
       await client.query('COMMIT');
       transaction = false;
-      return res.status(201).json({ purchase: purchase.rows[0] });
+      return res.status(201).json({ purchase: purchase.rows[0], availableCents: debit.rows[0].available_cents });
     } catch (error) {
       if (transaction) await client.query('ROLLBACK').catch(() => {});
       console.error('Could not create purchase:', error.code);

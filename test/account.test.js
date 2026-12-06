@@ -133,12 +133,22 @@ test("dashboard shows a listing as sold, plus the purchase and sale, after a pur
 
   let past = await request(SELLER, "/api/account/past-listings");
   assert.equal(past.body.listings.length, 0, "active listings are not past listings");
+  assert.equal((await request(SELLER, "/api/wallet")).body.wallet.balance_cents, 0);
 
-  const purchase = await request(BUYER, "/purchases", {
+  const confirm = {
     method: "POST",
     body: JSON.stringify({ listingId, expectedAmountCents: 4500 }),
-  });
+  };
+  const purchase = await request(BUYER, "/purchases", confirm);
   assert.equal(purchase.status, 201);
+  assert.equal(purchase.body.availableCents, 95500);
+  const retry = await request(BUYER, "/purchases", confirm);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.body.purchase.id, purchase.body.purchase.id);
+  const balance = await request(BUYER, "/api/wallet");
+  assert.equal(balance.body.wallet.balance_cents, 95500);
+  const sellerBalance = await request(SELLER, "/api/wallet");
+  assert.deepEqual(sellerBalance.body.wallet, { balance_cents: 4500, reserved_cents: 0, available_cents: 4500 });
 
   past = await request(SELLER, "/api/account/past-listings");
   assert.equal(past.body.listings.length, 1);
@@ -237,6 +247,70 @@ test("changing an ID in the request can't show another student's history", async
   const bids = await request(BIDDER, "/api/account/bids?userId=" + BUYER);
   assert.equal(bids.body.bids[0].my_top_bid_cents, 2000, "still the bidder's own top bid");
   assert.equal((await request(BIDDER, "/api/account/bids/" + BUYER)).status, 404);
+});
+
+test("fixed-price purchases protect reserved funds and roll back a failed sale", async () => {
+  const before = (await request(BUYER, "/api/wallet")).body.wallet;
+  const sellerBefore = (await request(SELLER, "/api/wallet")).body.wallet;
+  assert.ok(before.reserved_cents > 0);
+  async function createListing(title, price) {
+    const result = await db.query(
+      `INSERT INTO listings (seller_id, type, title, description, category, price_cents)
+       VALUES ($1, 'regular', $2, 'Used book.', 'Books', $3) RETURNING id`,
+      [SELLER, title, price]
+    );
+    return result.rows[0].id;
+  }
+  function purchase(listingId, expectedAmountCents) {
+    return request(BUYER, "/purchases", {
+      method: "POST", body: JSON.stringify({ listingId, expectedAmountCents }),
+    });
+  }
+  async function assertActiveAndUnpurchased(listingId) {
+    const listing = await db.query("SELECT status FROM listings WHERE id = $1", [listingId]);
+    const purchase = await db.query("SELECT id FROM purchases WHERE listing_id = $1", [listingId]);
+    assert.equal(listing.rows[0].status, "active");
+    assert.equal(purchase.rows.length, 0);
+  }
+
+  const tooExpensive = before.available_cents + 1;
+  const expensiveId = await createListing("Expensive book", tooExpensive);
+  const rejected = await purchase(expensiveId, tooExpensive);
+  assert.equal(rejected.status, 409);
+  assert.equal(rejected.body.code, "INSUFFICIENT_FUNDS");
+  await assertActiveAndUnpurchased(expensiveId);
+
+  // Keep the listing active but make its sold update fail after the debit and order insert.
+  await db.query(`ALTER TABLE listings ADD CONSTRAINT test_reject_sold
+    CHECK (title <> 'Failed sale' OR status <> 'sold')`);
+  const failedId = await createListing("Failed sale", 100);
+  assert.equal((await purchase(failedId, 100)).status, 500);
+  await assertActiveAndUnpurchased(failedId);
+  assert.deepEqual((await request(BUYER, "/api/wallet")).body.wallet, before);
+  assert.deepEqual((await request(SELLER, "/api/wallet")).body.wallet, sellerBefore);
+
+  await db.query("UPDATE wallets SET balance_cents = 2147483647 WHERE user_id = $1", [SELLER]);
+  const overflowingId = await createListing("Wallet limit", 100);
+  const overflowing = await purchase(overflowingId, 100);
+  assert.equal(overflowing.status, 409);
+  assert.match(overflowing.body.error, /wallet cannot accept/);
+  await assertActiveAndUnpurchased(overflowingId);
+  assert.deepEqual((await request(BUYER, "/api/wallet")).body.wallet, before);
+  assert.equal((await request(SELLER, "/api/wallet")).body.wallet.balance_cents, 2147483647);
+  await db.query("UPDATE wallets SET balance_cents = $2 WHERE user_id = $1", [SELLER, sellerBefore.balance_cents]);
+
+  const first = await createListing("First book", before.available_cents);
+  const second = await createListing("Second book", before.available_cents);
+  const race = await Promise.all([first, second].map(id => purchase(id, before.available_cents)));
+  assert.deepEqual(race.map(result => result.status).sort(), [201, 409]);
+  await assertActiveAndUnpurchased(race[0].status === 409 ? first : second);
+  assert.deepEqual((await request(BUYER, "/api/wallet")).body.wallet, {
+    balance_cents: before.reserved_cents,
+    reserved_cents: before.reserved_cents,
+    available_cents: 0,
+  });
+  assert.equal((await request(SELLER, "/api/wallet")).body.wallet.balance_cents,
+    sellerBefore.balance_cents + before.available_cents);
 });
 
 test("history queries are bounded", async () => {

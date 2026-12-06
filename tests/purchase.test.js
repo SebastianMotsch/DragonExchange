@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-async function render(search, response, account = { user: { verified: true } }) {
+async function render(search, response, account = { user: { verified: true } }, availableCents = 2000, purchaseResponse) {
   const nodes = {};
   const calls = [];
   await vm.runInNewContext(fs.readFileSync('public/assets/js/purchase.js', 'utf8'), {
@@ -12,6 +12,8 @@ async function render(search, response, account = { user: { verified: true } }) 
     fetch: async (url, options) => {
       calls.push({ url, options });
       if (url === '/auth/me') return { ok: Boolean(account), json: async () => account };
+      if (url === '/api/wallet') return { ok: true, json: async () => ({ wallet: { available_cents: availableCents } }) };
+      if (url === '/purchases') return purchaseResponse;
       if (response instanceof Error) throw response;
       return response;
     },
@@ -24,7 +26,7 @@ test('purchase summary uses server price and item, including seller preview', as
     const { nodes, calls } = await render('?id=8&price=0.01', { ok: true, json: async () => ({ isOwner, listing: {
       title: '<script>Book</script>', seller_name: 'Student', category: 'Books', description: 'Used textbook', price_cents: 1299, status: 'active',
     } }) });
-    assert.equal(calls.length, isOwner ? 1 : 2);
+    assert.equal(calls.length, isOwner ? 1 : 3);
     assert.equal(calls[0].url, '/listings/8');
     assert.equal(calls[0].options.method, undefined, 'Loading a summary does not submit a purchase');
     assert.equal(nodes['#purchase-title'].textContent, '<script>Book</script>');
@@ -47,6 +49,7 @@ test('confirmation submits the reviewed price once, displays receipt and prevent
     fetch: async (url, options) => {
       if (url === '/listings/8') return { ok: true, json: async () => ({ listing: { title: 'Book', price_cents: 1299, status: 'active' } }) };
       if (url === '/auth/me') return { ok: true, json: async () => ({ user: { verified: true } }) };
+      if (url === '/api/wallet') return { ok: true, json: async () => ({ wallet: { available_cents: 2000 } }) };
       posts.push(JSON.parse(options.body));
       if (fail) throw new Error('response lost');
       if (loggedOut) return { ok: false, status: 401, json: async () => ({ error: 'Log in.' }) };
@@ -67,6 +70,35 @@ test('confirmation submits the reviewed price once, displays receipt and prevent
   assert.equal(nodes['#purchase-order-id'].textContent, 11);
   assert.equal(button.disabled, true);
   assert.match(nodes['#purchase-status'].textContent, /already confirmed/);
+});
+
+test('checkout shows available funds and disables confirmation when the balance is too low', async () => {
+  const { nodes } = await render('?id=8', {
+    ok: true,
+    json: async () => ({ listing: { title: 'Book', price_cents: 1299, status: 'active' } }),
+  }, undefined, 1298);
+  assert.equal(nodes['#purchase-available'].textContent, '$12.98');
+  assert.equal(nodes['#confirm-purchase'].disabled, true);
+  assert.equal(nodes['#purchase-add-funds'].hidden, false);
+  assert.match(nodes['#purchase-payment-status'].textContent, /Insufficient available wallet funds/);
+});
+
+test('checkout shows a server-side insufficient-funds error when the available balance changed', async () => {
+  const { nodes } = await render('?id=8', {
+    ok: true,
+    json: async () => ({ listing: { title: 'Book', price_cents: 1299, status: 'active' } }),
+  }, undefined, 1299, {
+    ok: false,
+    status: 409,
+    json: async () => ({ code: 'INSUFFICIENT_FUNDS', error: 'Insufficient available wallet funds.' }),
+  });
+  const button = nodes['#confirm-purchase'];
+  assert.equal(button.disabled, false);
+  await button.click();
+  assert.equal(button.disabled, true);
+  assert.equal(nodes['#purchase-add-funds'].hidden, false);
+  assert.equal(nodes['#purchase-balance'].hidden, true);
+  assert.match(nodes['#purchase-payment-status'].textContent, /Insufficient available wallet funds/);
 });
 
 test('logged-out buyers see login link and sold listings cannot be confirmed', async () => {

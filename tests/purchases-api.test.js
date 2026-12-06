@@ -14,8 +14,10 @@ function setup(options = {}) {
       calls.push({ sql, values });
       if (options.failAt && sql.includes(options.failAt)) throw { code: options.errorCode || 'TEST' };
       if (sql.includes('SELECT id, verified')) return { rows: options.missingBuyer ? [] : [{ id: 7, verified: options.verified !== false }] };
-      if (sql.includes('FOR UPDATE')) return { rows: options.missing ? [] : [listing] };
+      if (sql.includes('FROM listings') && sql.includes('FOR UPDATE')) return { rows: options.missing ? [] : [listing] };
       if (sql.includes('FROM purchases WHERE')) return { rows: options.existing ? [options.existing] : [] };
+      if (sql.includes('balance_cents = balance_cents -')) return { rows: options.insufficientFunds ? [] : [{ available_cents: 701 }] };
+      if (sql.includes('balance_cents = balance_cents +')) return { rowCount: 1 };
       if (sql.includes('INSERT INTO purchases')) return { rows: [order] };
       return { rows: [] };
     },
@@ -44,6 +46,15 @@ test('purchase transaction derives identities and amount from session and locked
   assert.equal(result.code, 201);
   assert.equal(result.body.purchase.winning_bid_id, null);
   const insert = app.calls.find(call => call.sql.includes('INSERT INTO purchases'));
+  const debit = app.calls.find(call => call.sql.includes('UPDATE wallets'));
+  const credit = app.calls.find(call => call.sql.includes('balance_cents = balance_cents +'));
+  const wallets = app.calls.find(call => call.sql.includes('ORDER BY user_id FOR UPDATE'));
+  assert.deepEqual(Array.from(debit.values), [7, 1299]);
+  assert.deepEqual(Array.from(credit.values), [4, 1299]);
+  assert.ok(app.calls.indexOf(wallets) < app.calls.indexOf(debit));
+  assert.match(debit.sql, /balance_cents - reserved_cents >= \$2/);
+  assert.ok(app.calls.indexOf(credit) < app.calls.indexOf(insert));
+  assert.equal(result.body.availableCents, 701);
   assert.deepEqual(Array.from(insert.values), ['8', 7, 4, 1299]);
   assert.match(insert.sql, /VALUES \(\$1, \$2, \$3, NULL, \$4\)/);
   assert.ok(app.calls.findIndex(call => call.sql.includes('FOR UPDATE')) < app.calls.indexOf(insert));
@@ -82,14 +93,25 @@ test('retry returns original purchase; competing buyers and failures never creat
   assert.equal(result.code, 200);
   assert.equal(result.body.alreadyPurchased, true);
   assert.ok(!retry.calls.some(call => call.sql.includes('INSERT')));
+  assert.ok(!retry.calls.some(call => call.sql.includes('UPDATE wallets')));
   const other = setup({ existing: { ...existing, buyer_id: 9 } });
   assert.equal((await other.request()).code, 409);
-  for (const failAt of ['INSERT INTO purchases', 'UPDATE listings', 'COMMIT']) {
+  for (const failAt of ['balance_cents = balance_cents +', 'INSERT INTO purchases', 'UPDATE listings', 'COMMIT']) {
     const app = setup({ failAt });
     assert.equal((await app.request()).code, 500);
     assert.equal(app.calls.at(-1).sql, 'ROLLBACK');
     assert.equal(app.released(), true);
   }
+});
+
+test('insufficient available wallet funds stop the purchase', async () => {
+  const app = setup({ insufficientFunds: true });
+  const result = await app.request();
+  assert.equal(result.code, 409);
+  assert.equal(result.body.code, 'INSUFFICIENT_FUNDS');
+  assert.ok(!app.calls.some(call => call.sql.includes('balance_cents = balance_cents +') ||
+    call.sql.includes('INSERT INTO purchases') || call.sql.includes('UPDATE listings')));
+  assert.equal(app.calls.at(-1).sql, 'ROLLBACK');
 });
 
 test('history separates buyer purchases and seller sales using session identity', async () => {

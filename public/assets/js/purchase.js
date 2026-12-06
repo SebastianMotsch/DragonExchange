@@ -2,6 +2,10 @@ async function loadPurchase() {
   const status = document.querySelector('#purchase-status');
   const button = document.querySelector('#confirm-purchase');
   const login = document.querySelector('#purchase-login');
+  const balance = document.querySelector('#purchase-balance');
+  const available = document.querySelector('#purchase-available');
+  const addFunds = document.querySelector('#purchase-add-funds');
+  const paymentStatus = document.querySelector('#purchase-payment-status');
   const id = new URLSearchParams(window.location.search).get('id');
   if (!id || !/^[1-9]\d*$/.test(id) || Number(id) > 2147483647) {
     status.textContent = 'Choose a valid listing before purchasing.';
@@ -12,6 +16,10 @@ async function loadPurchase() {
   let purchased = false;
   let unavailable = false;
   let amountCents;
+  function showBalance(cents) {
+    balance.hidden = !Number.isInteger(cents);
+    if (!balance.hidden) available.textContent = currency.format(cents / 100);
+  }
   try {
     const response = await fetch(`/listings/${id}`, { credentials: 'same-origin', cache: 'no-store' });
     const data = await response.json();
@@ -32,7 +40,7 @@ async function loadPurchase() {
     document.querySelector('#purchase-price').textContent = price;
     document.querySelector('#purchase-total').textContent = price;
     document.querySelector('#purchase-back').href = `detail.html?id=${id}`;
-        if (listing.photos && listing.photos.length) {
+    if (listing.photos && listing.photos.length) {
       const photo = document.querySelector('#purchase-photo');
       photo.src = listing.photos[0];
       photo.alt = listing.title;
@@ -60,10 +68,25 @@ async function loadPurchase() {
       status.textContent = 'A verified account is required to purchase an item.';
       return;
     }
-    button.disabled = false;
     status.textContent = '';
+    const walletResponse = await fetch('/api/wallet', { credentials: 'same-origin', cache: 'no-store' });
+    if (walletResponse.status === 401) {
+      login.hidden = false;
+      status.textContent = 'Log in to confirm your purchase.';
+      return;
+    }
+    if (!walletResponse.ok) throw new Error('Balance unavailable');
+    const { wallet } = await walletResponse.json();
+    if (!Number.isInteger(wallet?.available_cents)) throw new Error('Balance unavailable');
+    showBalance(wallet.available_cents);
+    if (wallet.available_cents < amountCents) {
+      addFunds.hidden = false;
+      paymentStatus.textContent = 'Insufficient available wallet funds. Add funds and refresh this page to continue.';
+      return;
+    }
+    button.disabled = false;
   } catch {
-    status.textContent = 'Could not load your item. Refresh the page to try again.';
+    status.textContent = 'Could not load purchase details or wallet balance. Refresh the page to try again.';
     return;
   }
 
@@ -80,6 +103,14 @@ async function loadPurchase() {
       });
       const data = await response.json();
       if (!response.ok) {
+        if (data.code === 'INSUFFICIENT_FUNDS') {
+          status.textContent = '';
+          showBalance();
+          addFunds.hidden = false;
+          paymentStatus.textContent = data.error;
+          unavailable = true;
+          return;
+        }
         status.textContent = data.error || 'Could not confirm your purchase. Please try again.';
         if (response.status === 401) login.hidden = false;
         unavailable = [401, 403, 404, 409].includes(response.status);
@@ -92,7 +123,10 @@ async function loadPurchase() {
       document.querySelector('#purchase-price').textContent = price;
       document.querySelector('#purchase-total').textContent = price;
       button.textContent = 'Purchased';
-      status.textContent = data.alreadyPurchased ? 'This purchase was already confirmed.' : 'Purchase confirmed. The item is now sold.';
+      showBalance(data.availableCents);
+      status.textContent = data.alreadyPurchased
+        ? 'This purchase was already confirmed.'
+        : `Purchase confirmed. ${price} was deducted from your wallet.`;
     } catch {
       status.textContent = 'Could not confirm the result. Retry safely or check My purchases on your dashboard.';
     } finally {

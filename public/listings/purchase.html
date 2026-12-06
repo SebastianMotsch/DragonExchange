@@ -29,7 +29,7 @@
     <section id="purchase-receipt" class="panel" aria-labelledby="purchase-receipt-heading" hidden>
       <h2 id="purchase-receipt-heading">Purchase confirmed</h2>
       <p>Order #<span id="purchase-order-id"></span></p>
-      <p>The item is marked sold. Arrange payment and pickup directly with the seller; no online payment has been taken.</p>
+      <p>The item is marked sold. Arrange pickup directly with the seller.</p>
       <p><a href="../account/dashboard.html">View My purchases on your dashboard</a></p>
     </section>
     <div id="purchase-details" hidden>
@@ -51,8 +51,11 @@
           <h3>Pickup</h3>
           <p>Arrange a pickup time and location with the seller.</p>
           <h3>Payment</h3>
-          <p id="purchase-help">Confirming records your purchase and marks this item sold. Arrange payment directly with the seller. No online payment will be taken.</p>
-          <button id="confirm-purchase" type="button" disabled aria-describedby="purchase-help">Confirm purchase</button>
+          <p id="purchase-help">The item total will be deducted from your wallet when you confirm.</p>
+          <p id="purchase-balance" hidden>Available wallet balance <strong id="purchase-available"></strong></p>
+          <p id="purchase-add-funds" hidden><a href="../account/wallet.html">Add funds to your wallet</a></p>
+          <p id="purchase-payment-status" role="status"></p>
+          <button id="confirm-purchase" type="button" disabled aria-describedby="purchase-help purchase-payment-status">Confirm purchase</button>
         </section>
       </div>
     </div>
