@@ -14,15 +14,17 @@ price. The server checks the displayed price again when confirming.
 
 `POST /purchases` takes `listingId` and `expectedAmountCents`. The buyer comes
 from `req.session.userId`. The seller and actual amount come from the locked
-listing row. A single transaction inserts `purchases` with a NULL winning bid and
-marks the listing sold. No wallet or Stripe transfer is performed: payment is
-arranged directly with the seller, as explained on the purchase page.
+listing row. A single transaction transfers the price from the buyer's available
+wallet balance to the seller's wallet, inserts `purchases` with a NULL winning bid,
+and marks the listing sold. Checkout shows the available wallet balance and
+links to wallet funding when the buyer has insufficient funds. Funds reserved
+for bids are unavailable.
 
 Logged-out or unverified buyers, self-purchases, guest listings without a seller,
 inactive listings, auctions and changed prices are rejected. Concurrent requests
 lock the listing and the unique index permits only one purchase per listing.
 A retry by the same buyer returns the original order instead of creating another.
-Failed writes roll back the insert and status change together.
+Failed writes roll back both wallet changes, the purchase, and the listing status.
 
 Sold items disappear from Home and Current listings on refresh. The buyer sees
 the order under My purchases, and the seller sees it under My sales. Sold detail
