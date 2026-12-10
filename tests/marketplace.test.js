@@ -7,7 +7,8 @@ const { createApp } = require('../app');
 test('marketplace searches available listings across sale types and pages', async t => {
   const db = new PGlite();
   t.after(() => db.close());
-  for (const file of ['schema.sql', 'migrations/001_auctions.sql', 'migrations/002_live_bidding.sql']) {
+  for (const file of ['schema.sql', 'migrations/001_auctions.sql', 'migrations/002_live_bidding.sql',
+                    'migrations/003_listing_photos.sql']) {
     await db.exec(fs.readFileSync('sql/' + file, 'utf8'));
   }
   await db.exec(`

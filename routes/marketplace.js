@@ -40,17 +40,19 @@ module.exports = (db, configured) => async (req, res) => {
     const { rows } = await db.query(
       `WITH available AS (
          SELECT id, title, description, category, price_cents, created_at,
-                NULL::timestamptz AS ends_at, 'fixed' AS sale_type
+                NULL::timestamptz AS ends_at, 'fixed' AS sale_type,
+                (SELECT '/uploads/' || p.file_name FROM public.listing_photos p
+                 WHERE p.listing_id = listings.id ORDER BY p.position LIMIT 1) AS photo_url
          FROM public.listings
          WHERE type = 'regular' AND status = 'active' AND $3::text IN ('', 'fixed')
          UNION ALL
          SELECT id, title, description, category,
                 COALESCE(current_bid_cents, starting_price_cents) AS price_cents,
-                created_at, ends_at, 'auction' AS sale_type
+                created_at, ends_at, 'auction' AS sale_type, NULL::text AS photo_url
          FROM public.auctions
          WHERE status = 'active' AND ends_at > now() AND $3::text IN ('', 'auction')
        )
-       SELECT id, title, category, price_cents, created_at, ends_at, sale_type
+       SELECT id, title, category, price_cents, created_at, ends_at, sale_type, photo_url
        FROM available
        WHERE ($1::text = '' OR strpos(lower(title), lower($1)) > 0
                             OR strpos(lower(description), lower($1)) > 0)
