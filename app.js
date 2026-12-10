@@ -58,6 +58,7 @@ function createApp({
   app.use("/auth", authRouter || require("./routes/auth"));
   app.use("/auth", require("./routes/password-reset")(db, sendPasswordResetEmail));
   app.use("/api/auctions", require("./routes/auctions")(db, configured));
+  app.get("/api/marketplace", require("./routes/marketplace")(db, configured));
   app.use("/api/account", require("./routes/account")(db));
   app.use("/api/auction-history",require("./routes/auction-history")(db));
   app.use("/api/wallet",funding.router);
