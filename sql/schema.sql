@@ -11,6 +11,18 @@ CREATE TABLE IF NOT EXISTS users (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON users FROM PUBLIC;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    REVOKE ALL ON users FROM anon;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON users FROM authenticated;
+  END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS listings (
   id            SERIAL PRIMARY KEY,
   seller_id     INTEGER REFERENCES users(id),
