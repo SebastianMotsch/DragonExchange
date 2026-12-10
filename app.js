@@ -145,6 +145,26 @@ function createApp({
       setHeaders: (res) => res.set("X-Content-Type-Options", "nosniff"),
     }),
   );
+  // If the file is gone from disk (e.g. after a Render restart), serve the copy saved in the database.
+  app.get("/uploads/:name", async (req, res, next) => {
+    const match = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/.exec(req.params.name);
+    if (!match || !configured()) return next();
+    try {
+      const r = await db.query(
+        "SELECT data FROM listing_photos WHERE file_name=$1 AND data IS NOT NULL",
+        [req.params.name],
+      );
+      if (!r.rows[0]) return next();
+      res.set({
+        "Content-Type": { jpg: "image/jpeg", png: "image/png", webp: "image/webp" }[match[1]],
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "public, max-age=86400",
+      });
+      res.send(r.rows[0].data);
+    } catch {
+      next();
+    }
+  });
   // Mounted after static so /listings/*.html pages aren't caught by /listings/:id
   app.use("/listings", require("./routes/listings"));
   app.use("/purchases", require("./routes/purchases")({ db }));

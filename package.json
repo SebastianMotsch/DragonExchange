@@ -11,6 +11,7 @@
     "email:test": "node scripts/check-resend.js",
     "demo:auctions": "node scripts/demo-auctions.js",
     "db:migrate": "node scripts/migrate.js",
+    "db:seed-demo": "node scripts/seed-demo.js",
     "setup:purchases": "node scripts/setup-purchases.js",
     "test:db": "node test/email-verification.integration.test.js --database",
     "worker:auctions": "node workers/auction-deadlines.js",

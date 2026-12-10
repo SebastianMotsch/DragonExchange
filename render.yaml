@@ -1,0 +1,32 @@
+# Render Blueprint for the CS 375 demo (free tier). See "Deploy on Render" in the README.
+services:
+  - type: web
+    name: dragonexchange
+    runtime: node
+    plan: free
+    region: virginia
+    branch: main
+    # Migrations are safe to re-run; a failed migration fails the deploy and keeps the old version live.
+    buildCommand: npm ci && npm run db:migrate && npm run setup:purchases
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # Supabase > Connect > Session pooler (port 5432). Render cannot reach the IPv6-only direct connection.
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      # Free Render has no background workers, so the auction deadline worker runs in the web server.
+      - key: RUN_AUCTION_WORKER
+        value: "true"
+      - key: AUCTION_WORKER_SECONDS
+        value: "10"
+      # Optional. Leave both blank to turn off verification emails.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM
+        sync: false

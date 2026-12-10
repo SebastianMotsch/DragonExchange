@@ -163,9 +163,10 @@ router.post('/', requireVerified(db), readPhotos, async (req, res) => {
     );
     const listing = result.rows[0];
     for (let i = 0; i < photoNames.length; i++) {
+      // The bytes are also stored so photos survive hosts that wipe the uploads folder.
       await client.query(
-        'INSERT INTO listing_photos (listing_id, file_name, position) VALUES ($1, $2, $3)',
-        [listing.id, photoNames[i], i]
+        'INSERT INTO listing_photos (listing_id, file_name, position, data) VALUES ($1, $2, $3, $4)',
+        [listing.id, photoNames[i], i, files[i].buffer]
       );
     }
     await client.query('COMMIT');

@@ -24,6 +24,7 @@ test.before(async () => {
   db = new PGlite();
   await db.exec(fs.readFileSync('sql/schema.sql', 'utf8'));
   await db.exec(fs.readFileSync('sql/migrations/003_listing_photos.sql', 'utf8'));
+  await db.exec(fs.readFileSync('sql/migrations/009_listing_photo_data.sql', 'utf8'));
   await db.query("INSERT INTO users(name, email, password_hash, verified) VALUES('Seller', 'seller@drexel.edu', 'x', true)");
   const pool = poolFor(db);
   const moduleObject = { exports: {} };
@@ -134,4 +135,28 @@ test('the uploads folder is served as static files', async () => {
   } finally {
     await new Promise(resolve => listener.close(resolve));
   }
+});
+test('photos are still served from the database after the uploads folder is wiped', async () => {
+  const created = await post(listingForm([['cover.png', png(), 'image/png']]));
+  assert.equal(created.status, 201);
+  const { listing } = await created.json();
+  const name = listing.photos[0].replace('/uploads/', '');
+  fs.unlinkSync(path.join(uploadDir, name)); // Simulates a Render restart.
+
+  const { createApp } = require('../app');
+  const app = createApp({ db: poolFor(db), configured: () => true });
+  const listener = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  try {
+    const port = listener.address().port;
+    const response = await fetch(`http://127.0.0.1:${port}/uploads/${name}`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'image/png');
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), png());
+    const missing = await fetch(`http://127.0.0.1:${port}/uploads/0b8c3a4e-1f2d-4c5b-9a6e-7d8f9e0a1b2c.png`);
+    assert.equal(missing.status, 404);
+  } finally {
+    await new Promise(resolve => listener.close(resolve));
+  }
+  assert.equal((await fetch(`${base}/listings/${listing.id}`, { method: 'DELETE', headers: { 'x-test-user': '1' } })).status, 200);
 });

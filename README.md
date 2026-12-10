@@ -22,6 +22,27 @@ Apply `sql/schema.sql` once for a new project before `npm run db:migrate`. Migra
 
 Open http://localhost:3000. `/health` checks the app; `/health/db` queries the configured database. Credentials remain on the server; no Supabase service key is needed in the browser.
 
+## Deploy on Render (free tier)
+
+`render.yaml` describes the service. In Render choose New > Blueprint, pick this repo, and fill in `DATABASE_URL` with Supabase's **Session pooler** string (Supabase > Connect > Session pooler, port 5432). Render cannot reach Supabase's IPv6-only direct connection. Leave the Resend values blank unless you want verification emails.
+
+- Each deploy runs `npm run db:migrate` and `npm run setup:purchases` against the database, then `npm start`. Both are safe to re-run; if one fails, the deploy fails and the previous version stays live.
+- `APP_ORIGIN` defaults to Render's `RENDER_EXTERNAL_URL`, so Socket.IO origin checks and email links match the public HTTPS URL.
+- `RUN_AUCTION_WORKER=true` runs the deadline/settlement worker inside the web server (`AUCTION_WORKER_SECONDS` sets how often it checks). Free Render has no background workers.
+- Free instances sleep after 15 minutes without traffic and take about a minute to wake up. Their disk is wiped when they sleep or redeploy, so listing photos are also stored in Postgres (migration 009) and `/uploads/<name>` falls back to that copy.
+- `/health` checks the app; `/health/db` checks the database connection.
+- Rollback: Render > the service > Events > pick an earlier deploy > Rollback.
+
+### Demo accounts
+
+Run `npm run db:seed-demo` from your computer with `DATABASE_URL` in `.env` and a `DEMO_PASSWORD` you choose (8+ characters with an uppercase letter, a number, and a symbol). It creates or updates three verified accounts and, only the first time, sample listings and auctions. The auctions end after `DEMO_AUCTION_HOURS` (default 24).
+
+| Account | Wallet |
+| --- | --- |
+| dxseller@drexel.edu | $0 (owns the sample items) |
+| dxbuyer@drexel.edu | at least $500 |
+| dxbidder@drexel.edu | at least $500 |
+
 ## Resend setup
 
 Use Resend's [Free plan](https://resend.com/pricing) for verification and password-reset emails. Set `RESEND_API_KEY` and `RESEND_FROM="DragonExchange <onboarding@resend.dev>"` in `.env`, then restart the server.
