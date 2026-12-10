@@ -15,5 +15,20 @@ if (require.main === module) {
   const { server } = createAuctionServer(app, db);
   const port = process.env.PORT || 3000;
   server.listen(port, () => console.log("Running on http://localhost:" + port));
+  if (process.env.RUN_AUCTION_WORKER === "true" && process.env.DATABASE_URL) {
+    const { startDeadlineWorker } = require("./lib/auction-deadlines");
+    const { settleDueAuctions } = require("./lib/auction-settlement");
+    const seconds = Number(process.env.AUCTION_WORKER_SECONDS) || 60;
+        startDeadlineWorker({
+          db,
+          intervalMs: seconds * 1000,
+          afterClose: async () => {
+            for (const result of await settleDueAuctions(db))
+              if (result.error) console.error("Settlement pending retry:", result.error);
+          },
+          onError: (error) => console.error("Auction deadline check failed:", error.code || error.name),
+        });
+        console.log("Auction worker running every " + seconds + " seconds.");
+      }
 }
 module.exports = app;

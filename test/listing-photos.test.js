@@ -21,9 +21,10 @@ let base;
 let server;
 
 test.before(async () => {
-  db = new PGlite();
+    db = new PGlite();
   await db.exec(fs.readFileSync('sql/schema.sql', 'utf8'));
   await db.exec(fs.readFileSync('sql/migrations/003_listing_photos.sql', 'utf8'));
+  await db.exec(fs.readFileSync('sql/migrations/009_listing_photo_data.sql', 'utf8'));
   await db.query("INSERT INTO users(name, email, password_hash, verified) VALUES('Seller', 'seller@drexel.edu', 'x', true)");
   const pool = poolFor(db);
   const moduleObject = { exports: {} };

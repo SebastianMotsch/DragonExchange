@@ -138,13 +138,29 @@ function createApp({
   if (beforeStatic) beforeStatic(app);
   app.use(express.static(publicDirectory));
     // Static folder for listing photos saved by lib/photo-upload.js.
-  app.use(
-    "/uploads",
-    express.static(UPLOAD_DIR, {
+  app.use("/uploads",express.static(UPLOAD_DIR, {
       index: false,
       setHeaders: (res) => res.set("X-Content-Type-Options", "nosniff"),
     }),
   );
+
+app.get("/uploads/:name", async (req, res, next) => {
+  const match = /^[0-9a-f-]{36}\.(jpg|png|webp)$/.exec(req.params.name);
+  if (!match || !configured()) return next();
+  try {
+      const r = await db.query(
+        "SELECT data FROM listing_photos WHERE file_name=$1 AND data IS NOT NULL",
+        [req.params.name],
+      );
+      if (!r.rows[0]) return next();
+      res.set("Content-Type", { jpg: "image/jpeg", png: "image/png", webp: "image/webp" }[match[1]]);
+      res.set("X-Content-Type-Options", "nosniff");
+      res.send(r.rows[0].data);
+    } catch {
+      next();
+    }
+  });
+
   // Mounted after static so /listings/*.html pages aren't caught by /listings/:id
   app.use("/listings", require("./routes/listings"));
   app.use("/purchases", require("./routes/purchases")({ db }));
