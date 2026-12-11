@@ -29,6 +29,7 @@ before(async()=>{
   app.use((req,res,next)=>{if(req.get('Test-User'))req.session={userId:Number(req.get('Test-User'))};next();});
   app.use('/purchases',require('../routes/purchases')({db}));
   app.use('/api/account',require('../routes/account')(db));
+  app.use('/api/auction-history',require('../routes/auction-history')(db));
   app.use('/api/wallet/ledger',require('../routes/wallet-ledger')(db));
   app.use('/api/auctions',require('../routes/auctions')(db,()=>true));
   server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));base='http://127.0.0.1:'+server.address().port;
@@ -166,4 +167,49 @@ test('self-raises are cancelled together and price/deadline stay immutable after
  assert.equal((await db.query('SELECT cancelled_count FROM bid_cancellations')).rows[0].cancelled_count,2);
  await assert.rejects(db.query('UPDATE auctions SET starting_price_cents=2000 WHERE id=$1',[id]),{code:'23514'});
  assert.equal((await db.query('SELECT reserved_cents FROM wallets WHERE user_id=2')).rows[0].reserved_cents,2000);
+});
+async function deadlineFixture(){
+ return (await db.query("INSERT INTO auctions(seller_id,title,description,category,starting_price_cents,ends_at) VALUES(1,'Deadline race','Fixture','Books',1000,clock_timestamp()+interval '1 hour') RETURNING id")).rows[0].id;
+}
+function delayedBidPool(id,{beforeInsert=false,afterInsert=false}={}){
+ return {connect:async()=>{
+  const client=await db.connect();
+  return {release:()=>client.release(),query:async(sql,args)=>{
+   if(sql.startsWith('SELECT ends_at > clock_timestamp() AS open')){
+    await client.query("UPDATE auctions SET ends_at=clock_timestamp()+interval '2 seconds' WHERE id=$1",[id]);
+    const result=await client.query(sql,args);assert.equal(result.rows[0].open,true);
+    if(beforeInsert)await client.query('SELECT pg_sleep(2.1)');
+    return result;
+   }
+   const result=await client.query(sql,args);
+   if(afterInsert&&sql.includes('WITH acceptance AS MATERIALIZED')){
+    assert.equal(result.rows.length,1);await client.query('SELECT pg_sleep(2.1)');
+   }
+   return result;
+  }};
+ }};
+}
+test('deadline passing after the last precheck rejects the insert and rolls back its reservation',async()=>{
+ const id=await deadlineFixture();
+ await assert.rejects(require('../lib/bidding').placeBid(delayedBidPool(id,{beforeInsert:true}),2,{auctionId:id,amount:'10',requestId:randomUUID()}),{code:'AUCTION_ENDED'});
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM bids WHERE auction_id=$1',[id])).rows[0].n,0);
+ const auction=(await db.query('SELECT * FROM auctions WHERE id=$1',[id])).rows[0];assert.equal(auction.bid_count,0);assert.equal(auction.current_bid_cents,null);
+ assert.equal((await db.query('SELECT reserved_cents FROM wallets WHERE user_id=2')).rows[0].reserved_cents,2000);
+});
+test('bid accepted before close can commit after close and still settle once with both histories',async()=>{
+ const id=await deadlineFixture(),operation={auctionId:id,amount:'10',requestId:randomUUID()};
+ const result=await require('../lib/bidding').placeBid(delayedBidPool(id,{afterInsert:true}),2,operation);assert.equal(result.ok,true);
+ const timing=(await db.query('SELECT b.created_at<a.ends_at AS accepted_on_time,clock_timestamp()>a.ends_at AS deadline_passed FROM bids b JOIN auctions a ON a.id=b.auction_id WHERE a.id=$1',[id])).rows[0];
+ assert.deepEqual(timing,{accepted_on_time:true,deadline_passed:true});
+ await require('../lib/auction-deadlines').endDueAuctions(db);
+ const {settleAuction}=require('../lib/auction-settlement');assert.equal((await settleAuction(db,id)).status,'completed');assert.equal((await settleAuction(db,id)).duplicate,true);
+ assert.equal((await db.query('SELECT balance_cents FROM wallets WHERE user_id=2')).rows[0].balance_cents,9000);
+ assert.equal((await db.query('SELECT reserved_cents FROM wallets WHERE user_id=2')).rows[0].reserved_cents,2000);
+ assert.equal((await db.query('SELECT balance_cents FROM wallets WHERE user_id=1')).rows[0].balance_cents,1000);
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM wallet_ledger WHERE auction_id=$1',[id])).rows[0].n,2);
+ assert.equal((await request('/api/account/bids')).body.bids[0].outcome,'won');
+ assert.equal((await request('/api/account/auctions',undefined,1)).body.auctions[0].status,'settled');
+ assert.equal((await request('/api/auction-history')).body.purchases[0].auction_id,id);
+ assert.equal((await request('/api/auction-history',undefined,1)).body.sales[0].auction_id,id);
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM auction_settlements WHERE auction_id=$1 AND buyer_id=2 AND seller_id=1',[id])).rows[0].n,1);
 });
