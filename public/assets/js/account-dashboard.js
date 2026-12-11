@@ -66,6 +66,8 @@ async function loadWallet() {
 const outcomeText = {
   leading: "You're the highest bidder",
   outbid: "You've been outbid",
+  retracted: "You cancelled your bids",
+  pending: "Auction ended. Settlement is pending; payment is not confirmed",
   won: "You won this auction",
   lost: "Auction ended. Another bidder won",
   cancelled: "This auction was cancelled",
@@ -93,6 +95,7 @@ async function loadBids() {
 function sellerAuctionState(auction) {
   if (auction.status === "cancelled") return "Cancelled";
   if (auction.ended && auction.current_bid_cents === null) return "Ended with no bids";
+  if (auction.ended && auction.status !== "settled") return "Ended. Settlement is pending; sale is not confirmed";
   if (auction.ended) {
     return "Sold to " + (auction.leading_bidder_name || "the highest bidder") +
       " for " + formatCents(auction.current_bid_cents);
@@ -141,3 +144,14 @@ loadWallet();
 loadBids();
 loadAuctions();
 loadPastListings();
+async function loadAuctionHistory() {
+  const status=document.querySelector('#auction-history-status');
+  if(!status)return;
+  const data=await fetchSection('/api/auction-history',status,'Log in to see your auction history.','Could not load auction history.');
+  if(!data)return;
+  const container=document.querySelector('#auction-history');
+  for(const [kind,rows] of [['Purchased',data.purchases],['Sold',data.sales]])for(const row of rows)
+    addEntry(container,row.title,'../auctions/detail.html?id='+row.auction_id,[kind+' for '+formatCents(row.amount_cents),'Settled '+formatDate(row.created_at)]);
+  status.textContent=data.purchases.length+data.sales.length?'':'No completed auction purchases or sales yet.';
+}
+loadAuctionHistory();

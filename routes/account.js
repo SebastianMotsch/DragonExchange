@@ -8,7 +8,9 @@ const MAX_NAME_LENGTH = 60;
 
 function auctionOutcome(row) {
   if (row.status === "cancelled") return "cancelled";
+  if (!row.my_active_bid_count) return "retracted";
   if (!row.ended) return row.leading ? "leading" : "outbid";
+  if (row.status !== "settled") return "pending";
   return row.leading ? "won" : "lost";
 }
 
@@ -110,6 +112,7 @@ module.exports = function createAccountRouter(db) {
         `SELECT a.id AS auction_id, a.title, a.current_bid_cents, a.ends_at, a.status,
                 MAX(b.amount_cents) AS my_top_bid_cents,
                 COUNT(*)::int AS my_bid_count,
+                COUNT(*) FILTER(WHERE b.cancelled_at IS NULL)::int AS my_active_bid_count,
                 MAX(b.created_at) AS last_bid_at,
                 (a.highest_bidder_id = $1) AS leading,
                 (a.status <> 'active' OR a.ends_at <= now()) AS ended

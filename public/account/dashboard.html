@@ -35,7 +35,7 @@
       </dl>
       <p><a class="button" href="wallet.html">Add funds</a></p>
       <h3>Deposits and withdrawals</h3>
-      <p class="muted">View deposit history and add test funds on the wallet page. Withdrawals are not available yet.</p>
+      <p class="muted">View transactions, add Stripe test funds, or simulate a withdrawal on the wallet page.</p>
     </section>
     <section aria-labelledby="current-listings-heading">
       <div class="section-heading">
@@ -51,6 +51,7 @@
     <div class="items">
       <section class="panel" aria-labelledby="my-bids-heading">
         <h2 id="my-bids-heading">My bids</h2>
+        <p>Open an auction to cancel all your bids within 2 minutes of your latest bid, with more than 5 minutes remaining. Cancellation requires the next bidder to have sufficient available funds.</p>
         <p id="bids-status" role="status">Loading bids…</p>
         <div id="my-bids"></div>
       </section>
@@ -73,6 +74,11 @@
         <h2 id="my-sales-heading">My sales</h2>
         <p id="sales-status" role="status">Loading sales…</p>
         <div id="my-sales"></div>
+      </section>
+      <section class="panel" aria-labelledby="auction-history-heading">
+        <h2 id="auction-history-heading">Completed auction purchases and sales</h2>
+        <p id="auction-history-status" role="status">Loading auction history...</p>
+        <div id="auction-history"></div>
       </section>
     </div>
   </main>

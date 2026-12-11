@@ -19,7 +19,7 @@ ALTER TABLE auction_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE auction_settlement_jobs ENABLE ROW LEVEL SECURITY;
 CREATE OR REPLACE FUNCTION guard_auction_deadline() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- IF OLD.bid_count>0 AND (NEW.ends_at IS DISTINCT FROM OLD.ends_at OR NEW.starting_price_cents IS DISTINCT FROM OLD.starting_price_cents) THEN
+ IF (OLD.bid_count>0 OR EXISTS(SELECT 1 FROM bids WHERE auction_id=OLD.id)) AND (NEW.ends_at IS DISTINCT FROM OLD.ends_at OR NEW.starting_price_cents IS DISTINCT FROM OLD.starting_price_cents) THEN
   RAISE EXCEPTION 'Price and deadline cannot change after bidding starts' USING ERRCODE='23514';
  END IF;
  IF NEW.status='cancelled' AND OLD.bid_count>0 THEN

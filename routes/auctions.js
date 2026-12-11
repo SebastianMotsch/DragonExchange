@@ -3,6 +3,8 @@ const { validateAuction } = require("../lib/auction-input");
 const { fields } = require("../lib/auction-state");
 const { validId } = require("../lib/auction-state");
 const { cancelAuction } = require("../lib/auction-deadlines");
+const { cancelBids } = require("../lib/bid-cancellation");
+const { rateLimit } = require("express-rate-limit");
 
 // Factory allows HTTP tests without a real session or production database.
 module.exports = function auctionRouter(
@@ -99,6 +101,24 @@ module.exports = function auctionRouter(
         return res.status(error.status).json({ error: error.message });
       next(error);
     }
+  });
+  router.get('/:id/my-bids', async (req,res,next) => {
+    res.set('Cache-Control','no-store');
+    if(!req.session?.userId)return res.status(401).json({error:'Log in to view your bids.'});
+    if(!validId(req.params.id))return res.status(404).json({error:'Auction not found.'});
+    try {
+      const r=await db.query("SELECT b.id,b.amount_cents,b.created_at,b.cancelled_at,(b.cancelled_at IS NULL AND a.status='active' AND a.ends_at>clock_timestamp()+interval '5 minutes' AND b.created_at+interval '2 minutes'>clock_timestamp() AND b.id=(SELECT MAX(id) FROM bids WHERE auction_id=a.id AND bidder_id=$2 AND cancelled_at IS NULL)) AS can_cancel FROM bids b JOIN auctions a ON a.id=b.auction_id WHERE b.auction_id=$1 AND b.bidder_id=$2 ORDER BY b.id DESC LIMIT 50",[req.params.id,req.session.userId]);
+      res.json({bids:r.rows});
+    }catch(error){next(error);}
+  });
+  router.post("/:id/bids/:bidId/cancel", rateLimit({windowMs:60000,limit:10,standardHeaders:true,legacyHeaders:false,message:{error:'Too many cancellation requests. Try again in a minute.'}}), async (req, res, next) => {
+    if (!req.session?.userId) return res.status(401).json({ error: "Log in to continue." });
+    if (req.get("X-Requested-With") !== "DragonExchange") return res.status(403).json({ error: "Use the auction page." });
+    try {
+      const result=await cancelBids(db,req.session.userId,{auctionId:req.params.id,bidId:req.params.bidId,requestId:req.body?.requestId});
+      if(!result.duplicate)req.app.locals.io?.to('auction:'+req.params.id).emit('BID_CANCELLED',result.state);
+      return res.json(result);
+    }catch(error){if(error.status)return res.status(error.status).json({code:error.code,error:error.message});next(error);}
   });
   router.post("/", async (req, res, next) => {
     if (!req.session?.userId)

@@ -126,6 +126,11 @@ module.exports = function createPurchasesRouter({ db }) {
          RETURNING id, listing_id, buyer_id, seller_id, winning_bid_id, amount_cents, created_at`,
         [String(listingId), buyerId, listing.seller_id, listing.price_cents]
       );
+      await client.query(
+        `INSERT INTO wallet_ledger(user_id,amount_cents,kind,purchase_id)
+         VALUES($1,$3,'purchase_debit',$4),($2,$3,'purchase_credit',$4)`,
+        [buyerId, listing.seller_id, listing.price_cents, purchase.rows[0].id]
+      );
       await client.query("UPDATE listings SET status = 'sold' WHERE id = $1", [String(listingId)]);
       await client.query('COMMIT');
       transaction = false;

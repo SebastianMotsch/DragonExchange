@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS public.bids (
  UNIQUE (bidder_id, request_id)
 );
 CREATE INDEX IF NOT EXISTS bids_auction_idx ON public.bids(auction_id, id);
+ALTER TABLE public.bids ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
 ALTER TABLE public.wallets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bids ENABLE ROW LEVEL SECURITY;
 -- No browser grants/policies. Authorization runs in Express/Socket.IO.
