@@ -180,6 +180,15 @@ Final policy: bids are binding and cannot be cancelled or retracted (team decisi
 
 Apply migration 006 with npm run db:migrate. The wallet page requires a verified login and provides simulated withdrawals of $1-$500. These complete immediately inside one database transaction; they never create a Stripe payout or send money to a bank. Rejected requests make no balance change. Retrying the same request ID returns the original result. Available funds exclude active bid reservations, and wallet locking serializes withdrawals against bids and settlement. Recent withdrawals are visible only to their owner.
 
+To test a withdrawal:
+
+1. Log in with a verified account and open **Dashboard > Add funds** to reach the Wallet page.
+2. Find **Simulate a withdrawal**. Enter $1-$500, no more than the **Available** balance, and choose **Withdraw demo funds**.
+3. Confirm the success message, reduced total/available balance, and a new entry under **Recent simulated withdrawals** and **Recent transactions**. No Stripe checkout or bank details are involved.
+4. Try an amount above the available balance. It must be rejected without changing the balance or history. Money reserved for bids stays reserved.
+
+Simulated withdrawals work without Stripe credentials or a webhook listener. Stripe setup is required for deposits. If a withdrawal response is interrupted, retry the same amount so the saved request can be confirmed without a second debit.
+
 The production-auth integration test uses the unchanged auth router, bcrypt, session cookies and Socket.IO against an isolated database. It checks creation, bidding, withdrawal, deadline settlement and logout disconnects. To use the real app, sign in with an existing verified account; new registrations still depend on the team's email-verification delivery work. No public verification bypass is added.
 
 Live verification: migration 006 was applied after Supabase resumed, and concurrent withdrawal/retry tests passed. The prior tenant/user error is resolved.
