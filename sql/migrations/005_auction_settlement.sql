@@ -28,5 +28,5 @@ END IF;
 END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS wallet_ledger_auction_once_idx ON wallet_ledger(auction_id,kind);
 ALTER TABLE auction_events DROP CONSTRAINT IF EXISTS auction_events_kind_check;
-ALTER TABLE auction_events ADD CONSTRAINT auction_events_kind_check CHECK(kind IN ('AUCTION_ENDED','AUCTION_CANCELLED','AUCTION_SETTLED'));
+ALTER TABLE auction_events ADD CONSTRAINT auction_events_kind_check CHECK(kind IN ('AUCTION_ENDED','AUCTION_CANCELLED','AUCTION_SETTLED','BID_CANCELLED'));
 COMMIT;

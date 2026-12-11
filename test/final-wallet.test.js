@@ -16,13 +16,14 @@ before(async()=>{
     schema='final_wallet_'+randomUUID().replaceAll('-','');
     await admin.query('CREATE SCHEMA '+schema);
     const pool = new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},connectionTimeoutMillis:10000,max:5});
-    db={connect:async()=>{const c=await pool.connect();try{await c.query('SET search_path TO '+schema);return c;}catch(e){c.release();throw e;}},query:async(sql,args)=>{const c=await db.connect();try{return await c.query(sql,args);}finally{c.release();}},end:()=>pool.end()};
+    db={connect:async()=>{const c=await pool.connect();try{await c.query('SET search_path TO '+schema);return {query:(sql,args)=>c.query(sql.replaceAll('public.',schema+'.'),args),release:()=>c.release()};}catch(e){c.release();throw e;}},query:async(sql,args)=>{const c=await db.connect();try{return await c.query(sql,args);}finally{c.release();}},end:()=>pool.end()};
   } else {pg=new PGlite();db=require('../scripts/pglite-pool')(pg);}
   db.exec = sql => pg ? pg.exec(sql) : db.query(sql);
   const run = async name=>{let sql=sqlFile(name);if(live)sql=sql.replaceAll('public.',schema+'.');await db.exec(sql);};
   await run('schema.sql');
   for(const name of ['001_auctions.sql','002_live_bidding.sql','003_auction_deadlines.sql','004_wallet_funding.sql','005_auction_settlement.sql','006_wallet_withdrawals.sql'])await run('migrations/'+name);
   await run('purchases.sql');await run('migrations/010_purchase_ledger.sql');
+  await run('migrations/011_bid_cancellation.sql');
   const app=express();app.use(express.json());
   // Isolated test server only; production continues using cookie sessions.
   app.use((req,res,next)=>{if(req.get('Test-User'))req.session={userId:Number(req.get('Test-User'))};next();});
@@ -92,17 +93,77 @@ test('a concurrent withdrawal and purchase cannot spend the same available money
  const wallet=(await db.query('SELECT * FROM wallets WHERE user_id=2')).rows[0];
  assert.ok(wallet.balance_cents>=wallet.reserved_cents);assert.equal(wallet.reserved_cents,2000);
 });
-test('bid retraction is always rejected without changing bid, hold, or version',async()=>{
+test('bid cancellation releases the hold once and a cancelled request cannot create a new bid',async()=>{
  const auction=(await db.query("INSERT INTO auctions(seller_id,title,description,category,starting_price_cents,ends_at) VALUES(1,'Binding','Fixture','Books',1000,clock_timestamp()+interval '1 hour') RETURNING id")).rows[0].id;
  const {placeBid}=require('../lib/bidding');
- // placeBid targets public.auctions; the live schema check concentrates on wallet concurrency.
- if(!live)await placeBid(db,2,{auctionId:auction,amount:'10',requestId:randomUUID()});
- const before=(await db.query('SELECT * FROM auctions WHERE id=$1',[auction])).rows[0];
- const walletBefore=(await db.query('SELECT * FROM wallets WHERE user_id=2')).rows[0];
- for(const user of [1,2,3])for(let i=0;i<2;i++){
-  const r=await request('/api/auctions/'+auction+'/bids/1/cancel',{},user);assert.equal(r.status,409);assert.equal(r.body.code,'BIDS_BINDING');
- }
- assert.equal((await request('/api/auctions/'+auction+'/bids/1/cancel',{},null)).status,401);
- assert.deepEqual((await db.query('SELECT * FROM auctions WHERE id=$1',[auction])).rows[0],before);
- assert.deepEqual((await db.query('SELECT * FROM wallets WHERE user_id=2')).rows[0],walletBefore);
+ const bidRequest={auctionId:auction,amount:'10',requestId:randomUUID()};await placeBid(db,2,bidRequest);
+ const bids=await request('/api/auctions/'+auction+'/my-bids');const bidId=bids.body.bids[0].id;assert.equal(bids.body.bids[0].can_cancel,true);
+ const url='/api/auctions/'+auction+'/bids/'+bidId+'/cancel',operation={requestId:randomUUID()};
+ assert.equal((await request(url,operation,1)).status,409);
+ assert.equal((await request(url,operation,3)).status,403);
+ assert.equal((await request(url,operation,null)).status,401);
+ const results=await Promise.all([request(url,operation),request(url,operation)]);assert.equal(results[0].status,200);assert.equal(results[1].status,200);assert.equal(results.filter(r=>r.body.duplicate).length,1);
+ const wallet=(await db.query('SELECT * FROM wallets WHERE user_id=2')).rows[0];assert.equal(wallet.reserved_cents,2000);assert.equal(wallet.balance_cents,10000);
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM bid_cancellations')).rows[0].n,1);
+ assert.equal((await db.query('SELECT bid_count FROM auctions WHERE id=$1',[auction])).rows[0].bid_count,0);
+ assert.equal((await placeBid(db,2,bidRequest)).cancelled,true);
+ assert.equal((await request('/api/account/bids')).body.bids[0].outcome,'retracted');
+});
+async function cancellationFixture(){
+ await db.query('UPDATE users SET verified=true WHERE id=3');await db.query('UPDATE wallets SET balance_cents=10000 WHERE user_id=3');
+ const id=(await db.query("INSERT INTO auctions(seller_id,title,description,category,starting_price_cents,ends_at) VALUES(1,'Cancellation','Fixture','Books',1000,clock_timestamp()+interval '1 hour') RETURNING id")).rows[0].id;
+ const {placeBid}=require('../lib/bidding');
+ await placeBid(db,2,{auctionId:id,amount:'10',requestId:randomUUID()});await placeBid(db,3,{auctionId:id,amount:'11',requestId:randomUUID()});
+ return {id,bidId:(await db.query('SELECT MAX(id)::int AS id FROM bids WHERE auction_id=$1',[id])).rows[0].id};
+}
+test('leading retraction atomically restores an affordable previous bidder and preserves all audit rows',async()=>{
+ const {id,bidId}=await cancellationFixture();const {cancelBids}=require('../lib/bid-cancellation');
+ const result=await cancelBids(db,3,{auctionId:id,bidId,requestId:randomUUID()});assert.equal(result.state.current_bid_cents,1000);assert.equal(result.state.bid_count,1);
+ const wallets=(await db.query('SELECT * FROM wallets ORDER BY user_id')).rows;assert.equal(wallets[1].reserved_cents,3000);assert.equal(wallets[2].reserved_cents,0);
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM bids')).rows[0].n,2);
+ assert.equal((await db.query('SELECT cancelled_count FROM bid_cancellations')).rows[0].cancelled_count,1);
+ // Settlement must charge the replacement, never the cancelled higher bid.
+ await db.query('ALTER TABLE auctions DISABLE TRIGGER USER');await db.query("UPDATE auctions SET created_at=clock_timestamp()-interval '2 days',ends_at=clock_timestamp()-interval '1 minute',status='ended' WHERE id=$1",[id]);await db.query('ALTER TABLE auctions ENABLE TRIGGER USER');
+ await db.query("UPDATE bids SET created_at=clock_timestamp()-interval '1 hour' WHERE auction_id=$1",[id]);await db.query('INSERT INTO auction_settlement_jobs(auction_id) VALUES($1)',[id]);
+ assert.equal((await require('../lib/auction-settlement').settleAuction(db,id)).status,'completed');
+ assert.equal((await db.query('SELECT buyer_id FROM auction_settlements WHERE auction_id=$1',[id])).rows[0].buyer_id,2);
+});
+test('unfunded replacement, cancellation cutoff, stale bids and non-owner requests change nothing',async()=>{
+ const {id,bidId}=await cancellationFixture();const {cancelBids}=require('../lib/bid-cancellation');
+ await db.query('UPDATE wallets SET balance_cents=reserved_cents WHERE user_id=2');
+ await assert.rejects(cancelBids(db,3,{auctionId:id,bidId,requestId:randomUUID()}),{code:'REPLACEMENT_UNFUNDED'});
+ assert.equal((await db.query('SELECT highest_bidder_id FROM auctions WHERE id=$1',[id])).rows[0].highest_bidder_id,3);
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM bid_cancellations')).rows[0].n,0);
+ await assert.rejects(cancelBids(db,2,{auctionId:id,bidId,requestId:randomUUID()}),{code:'BID_CHANGED'});
+ await db.query("UPDATE bids SET created_at=clock_timestamp()-interval '2 minutes' WHERE id=$1",[bidId]);
+ await assert.rejects(cancelBids(db,3,{auctionId:id,bidId,requestId:randomUUID()}),{code:'CANCELLATION_CLOSED'});
+ await db.query('UPDATE bids SET created_at=clock_timestamp() WHERE id=$1',[bidId]);
+ await db.query('ALTER TABLE auctions DISABLE TRIGGER USER');await db.query("UPDATE auctions SET ends_at=clock_timestamp()+interval '5 minutes' WHERE id=$1",[id]);await db.query('ALTER TABLE auctions ENABLE TRIGGER USER');
+ await assert.rejects(cancelBids(db,3,{auctionId:id,bidId,requestId:randomUUID()}),{code:'CANCELLATION_CLOSED'});
+});
+test('outbid user can retract all their bids without touching another bidder reservation',async()=>{
+ const {id}=await cancellationFixture();const bidId=(await db.query('SELECT id FROM bids WHERE bidder_id=2')).rows[0].id;
+ await require('../lib/bid-cancellation').cancelBids(db,2,{auctionId:id,bidId,requestId:randomUUID()});
+ assert.equal((await db.query('SELECT reserved_cents FROM wallets WHERE user_id=3')).rows[0].reserved_cents,1100);
+ assert.equal((await db.query('SELECT highest_bidder_id FROM auctions WHERE id=$1',[id])).rows[0].highest_bidder_id,3);
+});
+test('cancellation racing with a new bid keeps the accepted leader fully reserved',async()=>{
+ const {id,bidId}=await cancellationFixture();
+ const results=await Promise.allSettled([
+  require('../lib/bid-cancellation').cancelBids(db,3,{auctionId:id,bidId,requestId:randomUUID()}),
+  require('../lib/bidding').placeBid(db,2,{auctionId:id,amount:'12',requestId:randomUUID()}),
+ ]);
+ assert.ok(results.every(r=>r.status==='fulfilled'));
+ const auction=(await db.query('SELECT * FROM auctions WHERE id=$1',[id])).rows[0];assert.equal(auction.current_bid_cents,1200);assert.equal(auction.highest_bidder_id,2);
+ assert.equal((await db.query('SELECT reserved_cents FROM wallets WHERE user_id=2')).rows[0].reserved_cents,3200);
+ assert.equal((await db.query('SELECT reserved_cents FROM wallets WHERE user_id=3')).rows[0].reserved_cents,0);
+});
+test('self-raises are cancelled together and price/deadline stay immutable after retraction',async()=>{
+ const id=(await db.query("INSERT INTO auctions(seller_id,title,description,category,starting_price_cents,ends_at) VALUES(1,'All bids','Fixture','Books',1000,clock_timestamp()+interval '1 hour') RETURNING id")).rows[0].id;
+ for(const amount of ['10','11'])await require('../lib/bidding').placeBid(db,2,{auctionId:id,amount,requestId:randomUUID()});
+ const bidId=(await db.query('SELECT MAX(id)::int AS id FROM bids')).rows[0].id;
+ await require('../lib/bid-cancellation').cancelBids(db,2,{auctionId:id,bidId,requestId:randomUUID()});
+ assert.equal((await db.query('SELECT cancelled_count FROM bid_cancellations')).rows[0].cancelled_count,2);
+ await assert.rejects(db.query('UPDATE auctions SET starting_price_cents=2000 WHERE id=$1',[id]),{code:'23514'});
+ assert.equal((await db.query('SELECT reserved_cents FROM wallets WHERE user_id=2')).rows[0].reserved_cents,2000);
 });

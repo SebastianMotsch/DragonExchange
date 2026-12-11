@@ -66,6 +66,7 @@ async function loadWallet() {
 const outcomeText = {
   leading: "You're the highest bidder",
   outbid: "You've been outbid",
+  retracted: "You cancelled your bids",
   pending: "Auction ended. Settlement is pending; payment is not confirmed",
   won: "You won this auction",
   lost: "Auction ended. Another bidder won",

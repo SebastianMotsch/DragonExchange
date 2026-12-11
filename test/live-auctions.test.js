@@ -33,7 +33,7 @@ test("normal app does not expose the demo auth files", async () => {
 before(async () => {
   db = new PGlite();
   await db.exec(fs.readFileSync(path.join(root, "sql/schema.sql"), "utf8"));
-  for (const file of ["001_auctions.sql", "002_live_bidding.sql", "003_auction_deadlines.sql"])
+  for (const file of ["001_auctions.sql", "002_live_bidding.sql", "003_auction_deadlines.sql", "004_wallet_funding.sql", "005_auction_settlement.sql", "011_bid_cancellation.sql"])
     await db.exec(
       fs.readFileSync(path.join(root, "sql/migrations", file), "utf8"),
     );
@@ -375,4 +375,19 @@ test("changing rooms while a bid is saving never broadcasts into the new room", 
     oldViewer.disconnect();
     newViewer.disconnect();
   }
+});
+
+test('cancellation broadcasts committed state to the auction room',async()=>{
+ const hash=await bcrypt.hash('DemoPass123!',4);
+ const user=(await pool.query("INSERT INTO users(email,password_hash,verified) VALUES('canceltester@drexel.edu',$1,true) RETURNING id",[hash])).rows[0].id;
+ await pool.query('INSERT INTO wallets(user_id,balance_cents) VALUES($1,10000)',[user]);
+ const cookie=await login('canceltester');const auction=await create();const bidder=await connect(cookie),viewer=await connect(cookies.seller);
+ await ack(bidder,'JOIN_AUCTION_ROOM',{auctionId:auction.id});await ack(viewer,'JOIN_AUCTION_ROOM',{auctionId:auction.id});
+ assert.equal((await ack(bidder,'PLACE_BID',bid(auction.id,'10.00'))).ok,true);
+ const history=await(await request('/api/auctions/'+auction.id+'/my-bids',undefined,cookie)).json();
+ const notification=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('No cancellation event')),3000);viewer.once('BID_CANCELLED',state=>{clearTimeout(timer);resolve(state);});});
+ const response=await request('/api/auctions/'+auction.id+'/bids/'+history.bids[0].id+'/cancel',{requestId:randomUUID()},cookie);assert.equal(response.status,200);
+ const state=await notification;assert.equal(state.current_bid_cents,null);assert.equal(state.bid_count,0);
+ assert.equal((await pool.query('SELECT reserved_cents FROM wallets WHERE user_id=$1',[user])).rows[0].reserved_cents,0);
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM bid_cancellations WHERE auction_id=$1',[auction.id])).rows[0].n,1);bidder.disconnect();viewer.disconnect();
 });

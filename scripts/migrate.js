@@ -21,6 +21,7 @@ const db = require("../db");
       "009_listing_photo_data.sql",
       "../purchases.sql",
       "010_purchase_ledger.sql",
+      "011_bid_cancellation.sql",
     ]) {
       await client.query(
         fs.readFileSync(
