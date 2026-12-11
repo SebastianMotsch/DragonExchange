@@ -62,6 +62,7 @@ function createApp({
   app.use("/api/account", require("./routes/account")(db));
   app.use("/api/auction-history",require("./routes/auction-history")(db));
   app.use("/api/wallet",funding.router);
+  app.use("/api/wallet/ledger",require("./routes/wallet-ledger")(db));
   app.get("/api/wallet", async (req, res) => {
     res.set("Cache-Control", "no-store");
     if (!req.session?.userId)

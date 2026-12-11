@@ -48,6 +48,21 @@ async function loadWallet() {
         target.append(row);
       }
     } else fundingMessage.textContent = "Deposit history is unavailable.";
+    const ledger = await fetch('/api/wallet/ledger', {cache:'no-store'});
+    const ledgerTarget = document.querySelector('#ledger');
+    ledgerTarget.replaceChildren();
+    if(!ledger.ok) ledgerTarget.textContent = 'Transaction history is unavailable.';
+    else {
+      const labels={test_deposit:'Test deposit',simulated_withdrawal:'Simulated withdrawal',auction_debit:'Auction purchase',auction_credit:'Auction sale',purchase_debit:'Fixed-price purchase',purchase_credit:'Fixed-price sale'};
+      const data=await ledger.json();
+      if(!data.entries.length)ledgerTarget.textContent='No transactions yet.';
+      for(const entry of data.entries){
+        const row=document.createElement('p');
+        const debit=['simulated_withdrawal','auction_debit','purchase_debit'].includes(entry.kind);
+        row.textContent=(labels[entry.kind]||'Transaction')+' - '+(debit?'-':'+')+walletMoney(entry.amount_cents)+' - '+new Date(entry.created_at).toLocaleString();
+        ledgerTarget.append(row);
+      }
+    }
     const withdrawals = await fetch('/api/wallet/withdrawals', {cache:'no-store'});
     const withdrawalTarget = document.querySelector('#withdrawals');
     withdrawalTarget.replaceChildren();

@@ -29,13 +29,16 @@ before(async () => {
   await pg.exec(sql("sql/migrations/001_auctions.sql"));
   await pg.exec(sql("sql/migrations/002_live_bidding.sql"));
   await pg.exec(sql("sql/purchases.sql"));
+  for (const name of ["003_auction_deadlines.sql", "004_wallet_funding.sql", "005_auction_settlement.sql", "006_wallet_withdrawals.sql", "010_purchase_ledger.sql"])
+    await pg.exec(sql("sql/migrations/" + name));
   await pg.exec(`
     INSERT INTO users (name, email, password_hash, verified) VALUES
       ('Sam Seller', 'seller@drexel.edu', 'test-only', true),
       ('Bea Buyer', 'buyer@drexel.edu', 'test-only', true),
       ('Cal Bidder', 'bidder@drexel.edu', 'test-only', true),
       ('Una Pending', 'pending@drexel.edu', 'test-only', false);
-    INSERT INTO wallets (user_id, balance_cents) VALUES (2, 100000), (3, 100000);
+    INSERT INTO wallets (user_id, balance_cents) VALUES (2, 100000), (3, 100000)
+    ON CONFLICT(user_id) DO UPDATE SET balance_cents=EXCLUDED.balance_cents;
   `);
   db = pglitePool(pg);
 
@@ -212,18 +215,20 @@ test("dashboard shows a new auction, then bids, outbids, and reserved funds", as
 });
 
 test("dashboard shows auction outcomes after the auction ends and settles", async () => {
+  await db.query('ALTER TABLE auctions DISABLE TRIGGER USER');
   await db.query(
     "UPDATE auctions SET created_at = now() - interval '2 hours', ends_at = now() - interval '1 minute' WHERE id = $1",
     [auctionId]
   );
+  await db.query('ALTER TABLE auctions ENABLE TRIGGER USER');
   let winner = await request(BUYER, "/api/account/bids");
-  assert.equal(winner.body.bids[0].outcome, "won");
+  assert.equal(winner.body.bids[0].outcome, "pending");
   const loser = await request(BIDDER, "/api/account/bids");
-  assert.equal(loser.body.bids[0].outcome, "lost");
+  assert.equal(loser.body.bids[0].outcome, "pending");
   const selling = await request(SELLER, "/api/account/auctions");
   assert.equal(selling.body.auctions[0].ended, true);
 
-  // Settlement (#11) isn't built yet; this checks the dashboard reads a settled auction correctly.
+  // The deadline alone must never imply the transaction has committed.
   await db.query("UPDATE auctions SET status = 'settled' WHERE id = $1", [auctionId]);
   winner = await request(BUYER, "/api/account/bids");
   assert.equal(winner.body.bids[0].outcome, "won");

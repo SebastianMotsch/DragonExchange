@@ -9,6 +9,7 @@ const MAX_NAME_LENGTH = 60;
 function auctionOutcome(row) {
   if (row.status === "cancelled") return "cancelled";
   if (!row.ended) return row.leading ? "leading" : "outbid";
+  if (row.status !== "settled") return "pending";
   return row.leading ? "won" : "lost";
 }
 

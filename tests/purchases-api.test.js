@@ -96,7 +96,7 @@ test('retry returns original purchase; competing buyers and failures never creat
   assert.ok(!retry.calls.some(call => call.sql.includes('UPDATE wallets')));
   const other = setup({ existing: { ...existing, buyer_id: 9 } });
   assert.equal((await other.request()).code, 409);
-  for (const failAt of ['balance_cents = balance_cents +', 'INSERT INTO purchases', 'UPDATE listings', 'COMMIT']) {
+  for (const failAt of ['balance_cents = balance_cents +', 'INSERT INTO purchases', 'INSERT INTO wallet_ledger', 'UPDATE listings', 'COMMIT']) {
     const app = setup({ failAt });
     assert.equal((await app.request()).code, 500);
     assert.equal(app.calls.at(-1).sql, 'ROLLBACK');

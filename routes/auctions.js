@@ -100,6 +100,11 @@ module.exports = function auctionRouter(
       next(error);
     }
   });
+  router.post("/:id/bids/:bidId/cancel", (req, res) => {
+    if (!req.session?.userId) return res.status(401).json({ error: "Log in to continue." });
+    if (req.get("X-Requested-With") !== "DragonExchange") return res.status(403).json({ error: "Use the auction page." });
+    return res.status(409).json({ code: "BIDS_BINDING", error: "Bids are binding and cannot be cancelled or retracted." });
+  });
   router.post("/", async (req, res, next) => {
     if (!req.session?.userId)
       return res

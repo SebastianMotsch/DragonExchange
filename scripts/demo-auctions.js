@@ -34,6 +34,7 @@ async function start() {
       fs.readFileSync(path.join(root, "sql/migrations", file), "utf8"),
     );
   await db.exec(fs.readFileSync(path.join(root, "sql/purchases.sql"), "utf8"));
+  await db.exec(fs.readFileSync(path.join(root, "sql/migrations/010_purchase_ledger.sql"), "utf8"));
   const hash = await bcrypt.hash("DemoPass123!", 4);
   for (const name of ["seller", "buyer", "other"])
     await db.query(
@@ -41,7 +42,7 @@ async function start() {
       [name, name + "@drexel.edu", hash],
     );
   await db.exec(
-    "INSERT INTO wallets(user_id,balance_cents) VALUES(2,100000),(3,100000)",
+    "INSERT INTO wallets(user_id,balance_cents) VALUES(2,100000),(3,100000) ON CONFLICT(user_id) DO UPDATE SET balance_cents=EXCLUDED.balance_cents",
   );
   const pool = poolFor(db);
   const app = createApp({

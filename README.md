@@ -34,7 +34,7 @@ This setup is for development. A verified sending domain and a real Drexel inbox
 
 Verified Drexel accounts can log in at `/auth/login.html` and sign out from the navigation. New accounts must verify their email first.
 
-A verified seller opens Sell > Auction, supplies title, description, category, starting price, and a future deadline, and submits. The backend derives the seller from `req.session.userId` and rechecks verification. The saved auction opens on its detail page and is returned by the auction listing API. The current homepage's regular-listing feed is managed separately.
+A verified seller opens Sell > Auction, supplies title, description, category, starting price, and a future deadline, and submits. The backend derives the seller from `req.session.userId` and rechecks verification. The saved auction opens on its detail page and is returned by the auction listing API. The homepage searches both fixed-price listings and active auctions.
 
 Prices are stored as integer cents. The form converts local deadlines to UTC; database timestamps include time zones. Invalid fields return readable errors. Photo uploads, condition fields, fixed-price listings, and listing editing remain in their respective team branches/stories.
 
@@ -51,9 +51,9 @@ It uses Socket.IO's WebSocket transport and shares Express's Postgres-backed log
 
 The client subscribes then reconciles state by version, reconnects with capped backoff/jitter, and disables bidding while disconnected. Retrying an unconfirmed bid reuses its request ID to avoid creating a second bid.
 
-Each bid uses one database transaction/client: lock the auction, then affected wallets in user-ID order; validate the deadline, account, price, ownership, and available balance; reserve/release funds; record the bid; update the public state; commit; broadcast. The seller cannot bid on their own auction. The first bid must meet the starting price. Following bids currently require the auction's `min_increment_cents` (default 100 cents); coordinate that default with #9.
+Each bid uses one database transaction/client: lock the auction, then affected wallets in user-ID order; validate the deadline, account, price, ownership, and available balance; reserve/release funds; record the bid; update the public state; commit; broadcast. The seller cannot bid on their own auction. The first bid must meet the starting price. Following bids currently require the auction's `min_increment_cents` (default 100 cents); the documented project minimum is $1.00.
 
-A leading bid reserves funds. Being outbid releases the prior hold, while raising your own leading bid holds only the extra amount. Different auctions cannot spend the same available funds. Wallets default to zero; there is no public balance-edit or free-funding endpoint. A separate test-funding page now credits signed Stripe sandbox payments; simulated withdrawals remove only available funds and record an idempotent ledger entry. Fixed-price transfers and cancellation reversals remain #24.
+A leading bid reserves funds. Being outbid releases the prior hold, while raising your own leading bid holds only the extra amount. Different auctions cannot spend the same available funds. Wallets default to zero; there is no public balance-edit or free-funding endpoint. A separate test-funding page now credits signed Stripe sandbox payments; simulated withdrawals remove only available funds and record an idempotent ledger entry. Fixed-price purchases also transfer balances and write paired ledger entries atomically. Bids are binding: retraction is not supported, so it cannot release or reverse a winning hold.
 
 Bid throttling is in-process (one attempt per user per 500ms). Bid broadcasts use the existing single-backend setup. Deadline, cancellation, and settlement events are saved in Postgres and relayed to connected viewers. An expired auction rejects bids even if the worker is down. Ending queues a job; the worker's settlement phase consumes the winning hold and transfers the internal demo balance.
 
@@ -74,7 +74,7 @@ The worker checks immediately on startup, then every minute. It locks overdue ac
 
 The web server checks saved events for viewed rooms every two seconds and sends `AUCTION_ENDED`, `AUCTION_CANCELLED`, or `AUCTION_SETTLED`. Reconnecting viewers also receive the current snapshot and can fetch the settlement result. Events use per-auction versions so out-of-order commits from different workers cannot be skipped. These are in-page notifications, not email or OS push messages.
 
-Supported flow: immediate start `active → ended → settled` for a sold auction. A no-bid auction stays `ended` with a completed `no_bids` result and no payment. No future-start scheduling or automatic deadline extension is offered. The verified owner may cancel an active auction with zero bids through the detail page; the row is retained. Cancellation after bids requires #10's policy and remains blocked. A database trigger prevents changing starting price/deadline after any bid.
+Supported flow: immediate start `active → ended → settled` for a sold auction. A no-bid auction stays `ended` with a completed `no_bids` result and no payment. No future-start scheduling or automatic deadline extension is offered. The verified owner may cancel an active auction with zero bids through the detail page; the row is retained. Bids are binding and cannot be cancelled or retracted; the seller cannot cancel an auction after any bid. A database trigger prevents changing starting price/deadline after any bid.
 
 ### Atomic settlement (#11)
 
@@ -84,7 +84,7 @@ For each job, settlement locks the auction first, then its job, then buyer/selle
 
 Duplicate/restarted workers cannot transfer twice: row locking plus unique auction-settlement and ledger references protect the operation. Failed transactions roll back every money/history write and leave the job pending with a safe error code and retry delay (30 seconds increasing to a 5-minute cap). Missing/corrupt funds, an ineligible winner, inconsistent bid state, or an after-deadline bid require review; a lower bidder is not silently promoted because their funds were already released. The page shows pending retry instead of a completed sale.
 
-Completed auction sales live in `auction_settlements`, independently of Steven's fixed-price `purchases` table. Signed-in users can view their auction purchases/sales and updated balances on the Wallet page. `GET /api/auction-history` is owner-scoped; `GET /api/auctions/:id/settlement` returns the public outcome without exposing buyer/seller account IDs. Sebastian's dashboard/profile code is unchanged.
+Completed auction sales live in `auction_settlements`, independently of Steven's fixed-price `purchases` table. Signed-in users can view their auction purchases/sales and updated balances on the Wallet page. `GET /api/auction-history` is owner-scoped; `GET /api/auctions/:id/settlement` returns the public outcome without exposing buyer/seller account IDs. The dashboard also displays completed auction purchases/sales. An ended auction is shown as pending until its settlement transaction commits.
 
 To demo: create an auction ending shortly, place a bid from another browser account, and wait up to a minute after the deadline. Both detail pages should show settled; the winner's total and reserved balances decrease by the price, the seller's total increases by that price, and both get an auction history entry. Refresh or restart the worker to verify there is no second charge. Repeat without bids: no money or financial ledger entries should change.
 
@@ -110,7 +110,7 @@ The verified owner chooses $1–$500. `POST /api/wallet/checkout` creates a pend
 
 Use Stripe's documented test card `4242 4242 4242 4242`, a future expiry, and any three-digit CVC in hosted test Checkout. Confirm credited status on the wallet page and in Stripe's sandbox. Failures/unpaid or cancelled sessions remain pending and give no balance credit. Expired Checkout sessions require a new request.
 
-Stripe account credentials are not in this repository. Automated tests use provider stubs and the Stripe SDK's real signature verifier. A real Stripe sandbox checkout and signed webhook delivery were verified in the opt-in isolated demo: a $10 payment credited the buyer once, and replaying its completion event did not credit twice. Production login/logout are now merged and use the same session as auctions and wallets. Email verification delivery for new accounts is still pending. Funding is disabled in the default isolated demo.
+Stripe account credentials are not in this repository. Automated tests use provider stubs and the Stripe SDK's real signature verifier. A real Stripe sandbox checkout and signed webhook delivery were verified in the opt-in isolated demo: a $10 payment credited the buyer once, and replaying its completion event did not credit twice. Production login/logout are now merged and use the same session as auctions and wallets. Verification and password reset use the configured Resend sender; actual delivery to a Drexel inbox must be checked with the deployed configuration. Funding is disabled in the default isolated demo.
 
 ### Optional isolated Stripe checkout test
 
@@ -174,7 +174,7 @@ Tests run without Supabase using isolated PGlite databases, real migrations, HTT
 
 The auction/database work was additionally checked against shared Supabase using temporary verified test accounts, an auth adapter, real HTTP sessions, socket broadcasts, and competing Postgres transactions. The test fixtures were removed afterward. Browser checks used demo auth and covered creation, two competing bidders, refresh, logout, and mobile layout.
 
-Remaining integration work: email verification delivery, fixed-price wallet transfers, bid retraction (#10), and shared listing/photo integration. Login and logout are merged from main and use the same session user ID as auctions and wallets. Stripe sandbox funding and auction settlement have isolated browser and live Postgres checks.
+Final policy: bids are binding and cannot be cancelled or retracted (team decision). Auction ending, settlement, wallet-funded fixed-price purchases, and simulated withdrawals use the same wallet locking rules. Item condition/editing and auction photo uploads remain outside this auction/wallet completion change.
 
 ### Simulated withdrawals and real login
 
@@ -182,4 +182,14 @@ Apply migration 006 with npm run db:migrate. The wallet page requires a verified
 
 The production-auth integration test uses the unchanged auth router, bcrypt, session cookies and Socket.IO against an isolated database. It checks creation, bidding, withdrawal, deadline settlement and logout disconnects. To use the real app, sign in with an existing verified account; new registrations still depend on the team's email-verification delivery work. No public verification bypass is added.
 
-November 30 verification: 159 tests passed and one existing purchase integration test was skipped. Live Supabase verification was blocked because the configured pooler reported tenant/user not found. Migration 006 still needs to be applied to the shared database after its connection is restored; no shared withdrawal test fixtures were created.
+Live verification: migration 006 was applied after Supabase resumed, and concurrent withdrawal/retry tests passed. The prior tenant/user error is resolved.
+
+## Final auction and wallet checks
+
+Bids are binding, cannot be retracted, and require a $1.00 increase after the first bid. A leading bid reserves funds; being outbid releases the hold. This policy is shown next to bidding and in bid history. The bid-cancellation endpoint always rejects retraction without changing funds or auction state.
+
+Migration 010 creates missing zero-balance wallets for verified users, initializes wallets for newly verified users, and adds unique paired fixed-price purchase ledger entries. Run npm run db:migrate before deploying this change. The runner also applies sql/purchases.sql. Older migrations preserve the later ledger kinds when rerun. Existing historical purchases are retained; no balances or historical ledger entries are invented by backfill. Wallet transaction history is owner-only. Withdrawals remain explicitly simulated; there is no bank payout.
+
+Validation: npm test checks isolated databases. To test the purchase ledger, concurrent retries, rollback, wallet initialization and binding-bid rejection against a disposable schema in the configured Supabase database, set FINAL_WALLET_DB_TEST=1 and run node --test test/final-wallet.test.js. The test removes its schema afterward.
+
+Final demo: sign in as a verified seller, create an auction ending shortly, and bid from another verified account in a separate browser profile. Confirm the reservation, $1 minimum increment, and binding-bid notice. At the deadline, the dashboard must say pending until settlement commits, then show the winner and completed purchase/sale. Verify buyer/seller balances and history; restart the worker and confirm no second transfer. Test a no-bid auction, a wallet-funded fixed-price purchase, and a simulated withdrawal. For local Stripe deposits keep npm run stripe:listen running and restart the app after it saves the signing secret. For Render, configure a Stripe sandbox webhook for /api/wallet/webhook and use its own signing secret, rather than a localhost listener secret.
